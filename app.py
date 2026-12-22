@@ -1,271 +1,528 @@
-Done ✅ *Ye Final Clean Full Code Hai - Sab Kuch Ek Saath*
+import os, io, re, json, uuid, asyncio, xml.etree.ElementTree as ET
+from datetime import datetime, date, time, timedelta
 
-Purana `app.py` delete karke ye pura paste kar dein. Ismein Attractive Dashboard + Saved Medicine Full Detail dono upgraded hain.
+import requests
 import streamlit as st
-import json, os, datetime, hashlib, re
-import pandas as pd
+import plotly.express as px
+from groq import Groq
+from gtts import gTTS
+import edge_tts
 
-st.set_page_config(page_title="MediCare - Smart Medicine Assistant", page_icon="💊", layout="wide")
+st.set_page_config(page_title="MediTrack", page_icon="✚", layout="wide")
 
-# ================= THEME =================
-st.markdown("""
+# ----------------------------- CONFIG -----------------------------
+CHAT_MODEL = "openai/gpt-oss-120b"
+WHISPER_MODEL = "whisper-large-v3"
+def get_secret(key, default=""):
+    try:
+        return st.secrets.get(key, os.getenv(key, default))
+    except Exception:
+        return os.getenv(key, default)
+
+SB_URL = get_secret("SUPABASE_URL").rstrip("/")
+st_sb_key = get_secret("SUPABASE_ANON_KEY")
+GROQ_KEY = get_secret("GROQ_API_KEY")
+
+# ----------------------------- THEME -----------------------------
+if "theme_choice" not in st.session_state:
+    st.session_state.theme_choice = "System"
+THEMES = {
+    "Light": {"bg":"#F4F7FB", "surface":"#FFFFFF", "text":"#172B45", "muted":"#62748A", "line":"#E1E8F0", "accent":"#087F8C", "sidebar":"#142A43"},
+    "Dark": {"bg":"#101A28", "surface":"#1A293A", "text":"#F1F5F9", "muted":"#B4C2D1", "line":"#33465B", "accent":"#42C7C0", "sidebar":"#0C1522"},
+    "System": {"bg":"#F4F7FB", "surface":"#FFFFFF", "text":"#172B45", "muted":"#62748A", "line":"#E1E8F0", "accent":"#087F8C", "sidebar":"#142A43"},
+}
+t = THEMES[st.session_state.theme_choice]
+css = f"""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu&family=Poppins:wght@400;600;700;800&display=swap');
-* {font-family:'Poppins',sans-serif;}
-.urdu {font-family:'Noto Nastaliq Urdu',serif !important; direction:rtl; text-align:right; font-size:21px; line-height:2.3; color:#111 !important; background:#FFF9C4; padding:14px; border-radius:12px; border-right:5px solid #F57F17;}
-.card {background:white !important; color:#111 !important; padding:20px; border-radius:18px; box-shadow:0 6px 20px rgba(0,0,0,0.10); border-left:7px solid #7B1FA2; text-align:center;}
-.card h2 {color:#111 !important; font-size:36px; margin:0; font-weight:800;}
-.card p {color:#666 !important; margin:0; font-weight:700; font-size:13px;}
-.card small {color:#888 !important;}
-.stButton>button {background:linear-gradient(90deg,#7B1FA2,#00838F) !important; color:white !important; border-radius:12px !important; font-weight:700 !important; border:none !important; height:46px;}
-div[data-testid="stSidebar"] {background:linear-gradient(180deg,#4A148C,#6A1B9A,#00838F) !important;}
-div[data-testid="stSidebar"] * {color:white !important;}
-h1 {color:#4A148C !important; font-weight:800 !important;}
-h2,h3 {color:#006064 !important;}
-.med-box {background:white; padding:18px; border-radius:16px; border:1px solid #E1BEE7; margin-bottom:12px; color:#111;}
-.green-box {background:#E8F5E9; padding:15px; border-radius:12px; border-left:6px solid #2E7D32;}
-.yellow-box {background:#FFF8E1; padding:15px; border-radius:12px; border-left:6px solid #F9A825;}
-.red-box {background:#FFEBEE; padding:15px; border-radius:12px; border-left:6px solid #C62828;}
-</style>
-""", unsafe_allow_html=True)
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap');
+:root{{--bg:{t['bg']};--surface:{t['surface']};--text:{t['text']};--muted:{t['muted']};--line:{t['line']};--accent:{t['accent']};--side:{t['sidebar']}}}
+html,body,[class*="css"]{{font-family:'DM Sans',sans-serif}}
+.stApp{{background:var(--bg);color:var(--text)}} .block-container{{max-width:1450px;padding-top:1.4rem;padding-bottom:3rem}}
+h1,h2,h3,h4,p,label,span,li{{color:var(--text)}}
+[data-testid="stSidebar"]{{background:var(--side)}} [data-testid="stSidebar"] *{{color:#F4F8FC!important}}
+[data-testid="stSidebar"] [data-testid="stRadio"] label{{padding:.5rem .65rem;border-radius:10px}}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:hover{{background:#ffffff18}}
+.hero{{background:linear-gradient(115deg,#142A43,#1E5367,#087F8C);padding:27px 30px;border-radius:20px;margin-bottom:22px;color:white}}
+.hero *{{color:white!important}} .hero h1{{font-size:2.2rem;margin:0;font-weight:800}}
+[data-testid="stMetric"], [data-testid="stVerticalBlockBorderWrapper"], div[data-testid="stForm"]{{background:var(--surface);border:1px solid var(--line)!important;border-radius:15px;padding:14px}}
+[data-testid="stMetric"] label,[data-testid="stMetric"] [data-testid="stMetricValue"]{{color:var(--text)!important}}
+.stButton>button,.stFormSubmitButton>button,.stDownloadButton>button{{background:var(--accent);color:white;border:0;border-radius:10px;font-weight:700;min-height:2.55rem}}
+.stButton>button:hover,.stFormSubmitButton>button:hover{{filter:brightness(1.08);color:white}}
+input,textarea,[data-baseweb="select"]>div{{background:var(--surface)!important;color:var(--text)!important;border-color:var(--line)!important;border-radius:9px!important}}
+[data-testid="stCaptionContainer"]{{color:var(--muted)!important}} hr{{border-color:var(--line)}}
+.pill{{display:inline-block;background:#0B8C8C22;color:var(--accent)!important;border-radius:30px;padding:4px 10px;font-size:11px;font-weight:800}}
+</style>"""
+if st.session_state.theme_choice == "System":
+    css += """<style>@media(prefers-color-scheme:dark){:root{--bg:#101A28;--surface:#1A293A;--text:#F1F5F9;--muted:#B4C2D1;--line:#33465B;--accent:#42C7C0;--side:#0C1522}}</style>"""
+st.markdown(css, unsafe_allow_html=True)
 
-# ================= HELPERS =================
-os.makedirs("users", exist_ok=True)
-def hash_pw(p): return hashlib.sha256(p.encode()).hexdigest()
-def uf(n): return f"users/{re.sub(r'[^a-zA-Z0-9]','_',n.lower().strip())}.json"
-def load_user(n):
-    if os.path.exists(uf(n)): return json.load(open(uf(n)))
-    return {"password":"","medicines":[],"history":[],"chats":[]}
-def save_user(n,d): json.dump(d, open(uf(n),"w"), indent=2)
-def add_history(data,action,detail):
-    data["history"].append({"time":datetime.datetime.now().strftime("%I:%M %p - %d %b %Y"),"action":action,"detail":detail})
-def speak(text, lang="en"):
-    safe=text.replace("'","").replace('"',"").replace("\n"," ").replace("<br>"," ")
-    code="ur-PK" if lang=="ur" else "en-US"
-    label="🔊 Urdu Sunain" if lang=="ur" else "🔊 Listen in English"
-    st.markdown(f"""<button onclick="var u=new SpeechSynthesisUtterance('{safe}');u.lang='{code}';speechSynthesis.speak(u)" style="padding:9px 16px;border-radius:10px;background:#00838F;color:white;border:none;cursor:pointer;font-weight:700;margin-right:8px;">{label}</button>""", unsafe_allow_html=True)
+# ----------------------------- SUPABASE -----------------------------
+def config_ok():
+    return bool(SB_URL and st_sb_key)
 
-now=datetime.datetime.now()
-now_str=now.strftime("%I:%M:%S %p")
-today_str=now.strftime("%A, %d %B %Y")
+def api_headers(token=None, prefer=None):
+    h = {"apikey": st_sb_key, "Authorization": f"Bearer {token or st_sb_key}", "Content-Type":"application/json"}
+    if prefer: h["Prefer"] = prefer
+    return h
 
-# ================= PROFILE - NAME + PASSWORD ONLY =================
-if "user" not in st.session_state: st.session_state.user=None
-st.sidebar.markdown(f"### 🕒 Live Time\n## {now_str}")
-st.sidebar.caption(today_str)
+def auth_request(path, payload=None, token=None):
+    url = f"{SB_URL}/auth/v1/{path}"
+    r = requests.post(url, json=payload or {}, headers=api_headers(token), timeout=20)
+    if not r.ok:
+        try: msg = r.json().get("msg") or r.json().get("message") or r.json().get("error_description") or r.text
+        except Exception: msg = r.text
+        raise RuntimeError(str(msg)[:500])
+    return r.json() if r.content else {}
 
-if not st.session_state.user:
-    st.title("💊 MediCare - Smart Medicine Assistant")
-    st.info("**Sirf Name + Password chahiye. Age nahi chahiye.** Har user ki apni medicines aur history alag hogi.")
-    t1,t2=st.tabs(["🔐 Login","🆕 Create New Profile"])
-    with t1:
-        n=st.text_input("Your Name", key="ln"); pw=st.text_input("Password", type="password", key="lp")
-        if st.button("Login", use_container_width=True):
-            if os.path.exists(uf(n)):
-                d=json.load(open(uf(n)))
-                if d.get("password")==hash_pw(pw): st.session_state.user=n; st.rerun()
-                else: st.error("Wrong Password!")
-            else: st.error("Profile nahi mila. Pehle Create Profile karein.")
-    with t2:
-        n=st.text_input("Your Name", key="cn"); pw=st.text_input("Set Password", type="password", key="cp"); pw2=st.text_input("Confirm Password", type="password", key="cp2")
-        if st.button("Create Profile", use_container_width=True):
-            if not n or not pw: st.error("Name + Password dono zaroori hain")
-            elif pw!=pw2: st.error("Dono Password same hone chahiye")
-            elif os.path.exists(uf(n)): st.error("Ye Name pehle se hai, Login karein")
-            else: save_user(n, {"password":hash_pw(pw),"medicines":[],"history":[],"chats":[]}); st.success("Profile Ban Gaya! Ab Login Tab se Login karein ✅")
+def rest_request(table, method="GET", params=None, payload=None, token=None, prefer=None):
+    if not config_ok(): raise RuntimeError("Supabase is not configured. Add SUPABASE_URL and SUPABASE_ANON_KEY in Streamlit Secrets.")
+    url = f"{SB_URL}/rest/v1/{table}"
+    r = requests.request(method, url, params=params, json=payload, headers=api_headers(token, prefer), timeout=25)
+    if not r.ok:
+        try: msg = r.json().get("message") or r.json().get("details") or r.text
+        except Exception: msg = r.text
+        raise RuntimeError(f"Database request failed: {str(msg)[:500]}")
+    if not r.content: return []
+    try: return r.json()
+    except Exception: return []
+
+def current_token(): return st.session_state.get("access_token")
+def current_uid(): return st.session_state.get("user_id")
+def db_get(table, params=None): return rest_request(table, "GET", params=params or {"select":"*", "order":"created_at.desc"}, token=current_token())
+def db_insert(table, values): return rest_request(table, "POST", payload=values, token=current_token(), prefer="return=representation")
+def db_update(table, row_id, values): return rest_request(table, "PATCH", params={"id":f"eq.{row_id}"}, payload=values, token=current_token(), prefer="return=representation")
+def db_delete(table, row_id): return rest_request(table, "DELETE", params={"id":f"eq.{row_id}"}, token=current_token(), prefer="return=minimal")
+
+def log_event(category, details):
+    try: db_insert("activity", {"owner_id":current_uid(),"category":category,"details":str(details)[:400],"created_at":datetime.now().isoformat()})
+    except Exception: pass
+
+def load_medicines(): return db_get("medicines", {"select":"*","order":"name.asc"})
+def load_reminders(): return db_get("reminders", {"select":"*","order":"remind_date.asc,remind_time.asc"})
+def load_doses(): return db_get("dose_events", {"select":"*","order":"scheduled_for.desc","limit":"500"})
+def display_dt(value):
+    try: return datetime.fromisoformat(value).strftime("%d %b %Y, %I:%M %p")
+    except Exception: return str(value)
+
+def add_activity_dose(reminder, scheduled, status):
+    old = db_get("dose_events", {"select":"id","reminder_id":f"eq.{reminder['id']}","scheduled_for":f"eq.{scheduled}","limit":"1"})
+    payload={"owner_id":current_uid(),"reminder_id":reminder["id"],"medicine_id":reminder.get("medicine_id"),"medicine_name":reminder.get("medicine_name") or reminder["title"],"scheduled_for":scheduled,"status":status,"recorded_at":datetime.now().isoformat()}
+    if old: db_update("dose_events", old[0]["id"], payload)
+    else: db_insert("dose_events", payload)
+    log_event(f"Dose {status.lower()}", payload["medicine_name"])
+
+def occurrences(rem, start_day, end_day):
+    start=date.fromisoformat(rem["remind_date"]); day=max(start,start_day); out=[]
+    while day<=end_day:
+        rule=rem.get("repeat_rule","Once")
+        include=rule=="Daily" or (rule=="Weekly" and day.weekday()==start.weekday()) or (rule=="Once" and day==start)
+        if include: out.append(f"{day.isoformat()} {rem['remind_time'][:5]}")
+        if rule=="Once" and day>=start: break
+        day+=timedelta(days=1)
+    return out
+
+def groq_client(): return Groq(api_key=GROQ_KEY) if GROQ_KEY else None
+SAFETY_PROMPT="""You are MediTrack's medicine information assistant. Answer medicine-information questions only. Provide general educational information, not diagnosis, prescribing, personal dosing, or treatment changes. Never calculate an individual dose or advise starting/stopping a medicine. Do not identify loose tablets from appearance. State uncertainty, distinguish general information from verified label facts, and advise checking the local package leaflet with a pharmacist or qualified clinician. For urgent symptoms, advise contacting local emergency services or a qualified professional. Keep answers concise and understandable. Do not invent citations or claim global availability."""
+def ask_ai(question, language, history):
+    client=groq_client()
+    if not client: raise RuntimeError("Add GROQ_API_KEY in Streamlit Secrets to enable AI features.")
+    msgs=[{"role":"system","content":SAFETY_PROMPT+f" Reply in {language}."}]
+    msgs.extend(history[-8:]); msgs.append({"role":"user","content":question})
+    res=client.chat.completions.create(model=CHAT_MODEL,messages=msgs,temperature=.25,max_completion_tokens=500)
+    answer=res.choices[0].message.content
+    if not answer: raise RuntimeError("The AI returned an empty response. Try again.")
+    return answer.strip()
+
+def speech_to_text(audio, language):
+    client=groq_client()
+    if not client: raise RuntimeError("Add GROQ_API_KEY in Streamlit Secrets.")
+    mime=getattr(audio,"type","") or "audio/wav"; ext="webm" if "webm" in mime else "mp4" if "mp4" in mime else "wav"
+    res=client.audio.transcriptions.create(file=(f"question.{ext}",audio.getvalue()),model=WHISPER_MODEL,response_format="json",language="ur" if language=="Urdu" else "en")
+    return res.text
+
+def speak(text, language):
+    clean=re.sub(r"[*_#>`]","",str(text))[:3000]
+    voice="ur-PK-UzmaNeural" if language=="Urdu" else "en-PK-AsadNeural"
+    async def generate():
+        c=edge_tts.Communicate(clean,voice); out=[]
+        async for part in c.stream():
+            if part["type"]=="audio": out.append(part["data"])
+        return b"".join(out)
+    try:
+        data=asyncio.run(generate())
+        if data: return data
+    except Exception: pass
+    b=io.BytesIO(); gTTS(text=clean,lang="ur" if language=="Urdu" else "en").write_to_fp(b); return b.getvalue()
+
+def medicine_lookup(name):
+    """Search public drug-label and medicine terminology services; coverage varies by country."""
+    result={"labels":[],"terms":[],"medline":[],"errors":[]}
+    try:
+        r=requests.get("https://api.fda.gov/drug/label.json",params={"search":f'openfda.generic_name:"{name}" OR openfda.brand_name:"{name}"',"limit":3},timeout=12)
+        if r.ok: result["labels"]=r.json().get("results",[])
+        elif r.status_code!=404: result["errors"].append("FDA label service unavailable")
+    except Exception: result["errors"].append("FDA label service unavailable")
+    try:
+        r=requests.get("https://rxnav.nlm.nih.gov/REST/drugs.json",params={"name":name},timeout=12)
+        if r.ok:
+            groups=r.json().get("drugGroup",{}).get("conceptGroup",[])
+            for group in groups:
+                result["terms"].extend(group.get("conceptProperties",[])[:8])
+            # Link matched RxNorm concepts to MedlinePlus patient education pages.
+            for concept in result["terms"][:3]:
+                try:
+                    mp=requests.get("https://connect.medlineplus.gov/service",params={
+                        "mainSearchCriteria.v.cs":"2.16.840.1.113883.6.88",
+                        "mainSearchCriteria.v.c":concept.get("rxcui",""),
+                        "mainSearchCriteria.v.dn":concept.get("name",name),
+                        "informationRecipient.languageCode.c":"en",
+                        "knowledgeResponseType":"application/atom+xml"
+                    },headers={"Accept":"application/atom+xml"},timeout=10)
+                    if mp.ok and mp.text.strip():
+                        root=ET.fromstring(mp.text)
+                        ns={"a":"http://www.w3.org/2005/Atom"}
+                        for entry in root.findall("a:entry",ns)[:3]:
+                            title=entry.findtext("a:title",default="MedlinePlus medicine information",namespaces=ns)
+                            link=entry.find("a:link",ns)
+                            if link is not None and link.attrib.get("href"):
+                                result["medline"].append({"title":title,"url":link.attrib["href"]})
+                except Exception:
+                    pass
+    except Exception: result["errors"].append("RxNorm service unavailable")
+    return result
+
+# ----------------------------- AUTH -----------------------------
+def make_login_email(name):
+    """Create a consistent internal login ID from a user's chosen name."""
+    clean = re.sub(r"[^a-z0-9]", "", name.lower())
+    if len(clean) < 3:
+        raise ValueError("Please use a name with at least 3 English letters or numbers.")
+    # This is an internal identifier, not an email inbox.
+    return clean + "@meditrack.local"
+
+def auth_screen():
+    st.markdown("<div class='hero'><h1>✚ MediTrack</h1><p>Your personal medicine organizer</p></div>",unsafe_allow_html=True)
+    st.subheader("Welcome")
+    st.write("Enter your name and 6-digit PIN to open your personal profile.")
+    tab1, tab2 = st.tabs(["Login", "Create profile"])
+    with tab1:
+        with st.form("login_form"):
+            name = st.text_input("Your name", key="login_name")
+            pin = st.text_input("6-digit PIN", type="password", max_chars=6, key="login_pin")
+            submit = st.form_submit_button("Login", type="primary", use_container_width=True)
+        if submit:
+            if not name.strip() or not re.fullmatch(r"\d{6}", pin):
+                st.error("Enter your name and exactly 6 digits.")
+            else:
+                try:
+                    login_id = make_login_email(name.strip())
+                    data = auth_request("token?grant_type=password", {"email": login_id, "password": pin})
+                    st.session_state.access_token = data["access_token"]
+                    st.session_state.refresh_token = data.get("refresh_token", "")
+                    st.session_state.user_id = data["user"]["id"]
+                    st.session_state.user_email = login_id
+                    st.session_state.profile_name = data["user"].get("user_metadata", {}).get("display_name", name.strip())
+                    st.session_state.chat_messages = []
+                    st.rerun()
+                except Exception:
+                    st.error("Login failed. Check your name and PIN, or create a profile first.")
+    with tab2:
+        with st.form("signup_form"):
+            name2 = st.text_input("Choose your name", key="signup_name")
+            pin2 = st.text_input("Create a 6-digit PIN", type="password", max_chars=6, key="signup_pin")
+            confirm = st.text_input("Confirm 6-digit PIN", type="password", max_chars=6)
+            submit2 = st.form_submit_button("Create my profile", type="primary", use_container_width=True)
+        if submit2:
+            if not name2.strip():
+                st.error("Enter your name.")
+            elif not re.fullmatch(r"\d{6}", pin2):
+                st.error("Your PIN must contain exactly 6 digits.")
+            elif pin2 != confirm:
+                st.error("The PINs do not match.")
+            else:
+                try:
+                    login_id = make_login_email(name2.strip())
+                    data = auth_request("signup", {"email": login_id, "password": pin2, "data": {"display_name": name2.strip()}})
+                    if data.get("access_token") and data.get("user"):
+                        st.session_state.access_token = data["access_token"]
+                        st.session_state.refresh_token = data.get("refresh_token", "")
+                        st.session_state.user_id = data["user"]["id"]
+                        st.session_state.user_email = login_id
+                        st.session_state.profile_name = name2.strip()
+                        st.session_state.chat_messages = []
+                        st.success("Your profile is ready.")
+                        st.rerun()
+                    else:
+                        st.success("Profile created. Now log in with your name and PIN.")
+                except Exception:
+                    st.error("Could not create this profile. The name may already be in use. Try a different name.")
+    st.caption("Prototype login: choose a unique name. Do not use a PIN you use for banking or other important accounts.")
+
+if not config_ok():
+    st.markdown("<div class='hero'><h1>✚ MediTrack</h1><p>Setup required</p></div>",unsafe_allow_html=True)
+    st.error("MediTrack needs a Supabase project before profiles and permanent cloud storage can work.")
+    st.markdown("Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` to Streamlit Secrets after completing the setup instructions provided with this app.")
     st.stop()
 
-user=st.session_state.user
-data=load_user(user)
-st.sidebar.success(f"👤 Logged in: {user}")
-if st.sidebar.button("🚪 Logout"): st.session_state.user=None; st.rerun()
+if not current_token() or not current_uid():
+    auth_screen(); st.stop()
 
-# ================= MEDICINE DATABASE =================
-MED={
- "metformin": {"en_use":"Sugar (Diabetes) control karne ke liye, blood sugar ko normal rakhta hai","en_side":"Pait kharab, nausea, loose motion","en_adv":"Sugar control + weight safe + dil ke liye behtar","ur_use":"Sugar control karne ke liye","ur_side":"Pait kharab, ulti jaisa lagna","ur_adv":"Sugar control aur wazan safe rehta hai"},
- "omeprazole": {"en_use":"Acidity, gas, seene ki jalan aur stomach ulcer ke liye","en_side":"Sir dard, pait dard, gas","en_adv":"Acidity jaldi khatam, stomach ko sukoon","ur_use":"Tezabiyat, gas aur seene ki jalan ke liye","ur_side":"Sir dard, pait dard","ur_adv":"Tezabiyat jaldi khatam hoti hai"},
- "paracetamol": {"en_use":"Bukhar aur halka dard (sir dard, jism dard) ke liye","en_side":"Zyada dose par liver ko nuksan","en_adv":"Bukhar aur dard mein jaldi araam","ur_use":"Bukhar aur dard ke liye","ur_side":"Zyada dose liver ke liye kharab hai","ur_adv":"Bukhar mein jaldi araam"},
- "amoxicillin": {"en_use":"Bacterial infection - gala, kaan, peshab ka infection","en_side":"Allergy, rash, loose motion","en_adv":"Infection jaldi khatam karta hai","ur_use":"Infection khatam karne ke liye","ur_side":"Allergy, daane, pait kharab","ur_adv":"Infection jaldi khatam"},
- "ibuprofen": {"en_use":"Dard, soojan aur bukhar ke liye","en_side":"Stomach jalan, acidity","en_adv":"Dard aur soojan mein tez araam","ur_use":"Dard aur soojan ke liye","ur_side":"Pait mein jalan, tezabiyat","ur_adv":"Dard mein tez araam"},
- "azithromycin": {"en_use":"Gala, khansi, phephron ka infection","en_side":"Pait kharab, ulti","en_adv":"Sirf 3-5 din ka course, asar lamba","ur_use":"Gala aur khansi ke infection ke liye","ur_side":"Pait kharab","ur_adv":"Chota course, lamba asar"},
- "cetirizine": {"en_use":"Allergy, chheenk, naak behna, khujli ke liye","en_side":"Neend aana, munh sookhna","en_adv":"Allergy mein jaldi araam","ur_use":"Allergy, chheenk aur khujli ke liye","ur_side":"Neend aati hai","ur_adv":"Allergy mein jaldi araam"},
- "vitamin d": {"en_use":"Haddiyon ki mazbooti, Vitamin D ki kami ke liye","en_side":"Zyada dose par ulti","en_adv":"Haddiyan mazboot, thakan kam","ur_use":"Haddiyon ki mazbooti ke liye","ur_side":"Zyada dose se ulti","ur_adv":"Haddiyan mazboot hoti hain"},
- "panadol": {"en_use":"Bukhar aur dard ke liye","en_side":"Zyada dose liver ke liye kharab","en_adv":"Bukhar mein jaldi araam","ur_use":"Bukhar aur dard ke liye","ur_side":"Zyada dose liver ke liye kharab","ur_adv":"Bukhar mein jaldi araam"},
- "brufen": {"en_use":"Dard, bukhar, soojan ke liye","en_side":"Acidity, pait jalan","en_adv":"Dard mein tez araam","ur_use":"Dard aur bukhar ke liye","ur_side":"Tezabiyat","ur_adv":"Dard mein tez araam"},
- "flagyl": {"en_use":"Pait ke keeron, dast aur infection ke liye","en_side":"Munh ka karwa zaiqa, ulti","en_adv":"Pait ka infection jaldi khatam","ur_use":"Pait ke keeron aur dast ke liye","ur_side":"Munh karwa","ur_adv":"Infection jaldi khatam"},
- "cough syrup": {"en_use":"Khansi aur gala kharab ke liye","en_side":"Neend, munh sookhna","en_adv":"Khansi mein araam","ur_use":"Khansi ke liye","ur_side":"Neend aati hai","ur_adv":"Khansi mein araam"},
-}
-def get_info(name):
-    k=name.lower().strip()
-    for key in MED:
-        if key in k or k in key: return MED[key]
-    return {"en_use":"Ye dawai doctor ke mashware se lein. Iska istemal bimari ke hisab se hota hai.","en_side":"Side effects ke liye doctor se poochein. Koi naya masla ho to doctor ko batayein.","en_adv":"Doctor ke bataye waqt aur dose par lene se behtar faida hota hai.","ur_use":"Is dawai ka istemal doctor ke mashware se karein","ur_side":"Side effects ke liye doctor se poochein","ur_adv":"Doctor ke bataye tareeqe se faida hoga"}
+# Verify the token remains valid; if not, ask the user to sign in again.
+try:
+    verify=requests.get(f"{SB_URL}/auth/v1/user",headers=api_headers(current_token()),timeout=12)
+    if not verify.ok: raise RuntimeError("Session expired")
+except Exception:
+    for k in ("access_token","refresh_token","user_id","user_email","profile_name"): st.session_state.pop(k,None)
+    st.warning("Your session expired. Please sign in again. Your saved cloud data is unchanged.")
+    auth_screen(); st.stop()
 
-# ================= MENU =================
-menu=st.sidebar.radio("Menu", ["🏠 Dashboard","💊 My Medicines","🔍 Medicine Explainer","⚠️ Drug Interaction Checker","🤖 AI Chat","📜 History","👨‍⚕️ Doctor Notes"])
-st.title("💊 MediCare")
-st.caption(f"Welcome, **{user}** | ⏰ {now_str} | 📅 {today_str}")
+# ----------------------------- SIDEBAR -----------------------------
+with st.sidebar:
+    st.markdown("<div style='font-size:27px;font-weight:800;color:#fff'>✚ MediTrack</div><div style='font-size:11px;letter-spacing:1.5px;color:#C4D5E5'>SMART MEDICINE MANAGEMENT</div>",unsafe_allow_html=True)
+    st.caption(f"Profile: {st.session_state.get('profile_name') or st.session_state.get('user_email','')}")
+    if st.button("Sign out",use_container_width=True):
+        try: auth_request("logout",{},token=current_token())
+        except Exception: pass
+        for k in ("access_token","refresh_token","user_id","user_email","profile_name","chat_messages","last_answer"): st.session_state.pop(k,None)
+        st.rerun()
+    st.divider()
+    st.session_state.theme_choice=st.selectbox("Appearance",["System","Light","Dark"],index=["System","Light","Dark"].index(st.session_state.theme_choice))
+    page=st.radio("MENU",["📊 Dashboard","💊 My Medicines","⏰ Reminders","🗓️ Intake History","🤖 AI Assistant","🌍 Medicine Information","🕘 Activity History","⚙️ Settings"])
+    page=page.split(" ",1)[1]
 
-# ================= 1. ATTRACTIVE DASHBOARD =================
-if menu=="🏠 Dashboard":
-    meds=data["medicines"]
-    st.markdown(f"""
-    <div style="background:linear-gradient(90deg,#4A148C,#00838F); padding:25px; border-radius:20px;">
-        <h2 style="color:white !important; margin:0;">Assalam-o-Alaikum, {user} 👋</h2>
-        <p style="color:#E0F7FA !important; margin:0;">Aaj {today_str} hai | ⏰ {now_str} | Apki sehat ka khayal rakhein 💊</p>
-    </div>
-    """, unsafe_allow_html=True)
-    st.write("")
-    low=[m for m in meds if str(m.get("qty") or 0).isdigit() and 0 < int(m.get("qty") or 0) <= 3]
-    exp=[m for m in meds if m.get("expiry") and m["expiry"] not in ["","None"] and m["expiry"] < str(datetime.date.today())]
-    today_rem=[m for m in meds if m.get("reminder")]
+# ----------------------------- LOAD USER DATA -----------------------------
+try:
+    meds=load_medicines(); reminders=load_reminders(); doses=load_doses()
+except Exception as e:
+    st.error(f"Could not load your saved records: {e}"); st.stop()
+med_by_id={m["id"]:m for m in meds}
+rem_by_id={r["id"]:r for r in reminders}
+
+st.markdown("<div class='hero'><div style='font-size:.75rem;letter-spacing:1.5px;font-weight:800;color:#B9F4ED'>YOUR PERSONAL MEDICINE ORGANIZER</div><h1>MediTrack</h1><p>Organize your medicines, reminders and intake routine in one place.</p></div>",unsafe_allow_html=True)
+
+# ----------------------------- DASHBOARD -----------------------------
+if page=="Dashboard":
+    st.subheader("Your overview")
+    today=date.today(); todays=[]
+    for rem in reminders:
+        for scheduled in occurrences(rem,today,today):
+            found=next((d for d in doses if d.get("reminder_id")==rem["id"] and d.get("scheduled_for")==scheduled),None)
+            dt=datetime.strptime(scheduled,"%Y-%m-%d %H:%M")
+            if not found and dt<datetime.now(): status="Missed"
+            else: status=found["status"] if found else "Upcoming"
+            todays.append((rem,scheduled,status))
     c1,c2,c3,c4=st.columns(4)
-    with c1: st.markdown(f"<div class='card' style='border-left-color:#7B1FA2;'>💊<p>TOTAL MEDICINES</p><h2>{len(meds)}</h2><small>Saved by you</small></div>", unsafe_allow_html=True)
-    with c2: st.markdown(f"<div class='card' style='border-left-color:#F9A825;'>⚠️<p>LOW STOCK</p><h2>{len(low)}</h2><small>Jaldi dobara lein</small></div>", unsafe_allow_html=True)
-    with c3: st.markdown(f"<div class='card' style='border-left-color:#C62828;'>⏰<p>EXPIRED</p><h2>{len(exp)}</h2><small>Use mat karein</small></div>", unsafe_allow_html=True)
-    with c4: st.markdown(f"<div class='card' style='border-left-color:#00838F;'>🔔<p>TODAY REMINDERS</p><h2>{len(today_rem)}</h2><small>Aaj ki dawaiyan</small></div>", unsafe_allow_html=True)
-    st.write("")
-    colA,colB=st.columns([2,1])
-    with colA:
-        st.subheader("📅 Aaj Ke Reminders")
-        if today_rem:
-            for m in today_rem: st.success(f"💊 {m['name']} - ⏰ {m['reminder']} - {m.get('strength','')}")
-        else: st.info("Aaj koi reminder nahi. My Medicines mein ja kar Reminder Time lagayein.")
-        if meds:
-            st.subheader("📊 Medicines Overview")
-            df=pd.DataFrame([{"Medicine":m["name"],"Qty":m.get("qty") or 0} for m in meds])
-            st.bar_chart(df.set_index("Medicine")["Qty"])
-    with colB:
-        st.subheader("⚡ Quick Actions")
-        st.write("Left menu se kholein:")
-        st.write("➕ Add Medicine")
-        st.write("🔍 Explain Medicine")
-        st.write("⚠️ Check Interaction")
-        st.write("📜 See History")
-    if exp: st.error(f"🚨 Expired: {', '.join([m['name'] for m in exp])}")
-    if low: st.warning(f"⚠️ Low Stock: {', '.join([m['name'] for m in low])}")
+    c1.metric("Saved medicines",len(meds)); c2.metric("Reminders",len(reminders)); c3.metric("Taken today",sum(x[2]=="Taken" for x in todays)); c4.metric("Missed today",sum(x[2]=="Missed" for x in todays))
+    st.markdown("### Today's routine")
+    if not todays: st.info("No reminders scheduled for today.")
+    for rem,scheduled,status in todays:
+        with st.container(border=True):
+            a,b=st.columns([3,1]); a.markdown(f"**{rem.get('medicine_name') or rem['title']}**"); a.caption(display_dt(scheduled.replace(' ','T')))
+            b.markdown(f"**{status}**")
+    if meds:
+        st.markdown("### Your medicine inventory")
+        chart=px.bar([{"Medicine":m["name"],"Quantity":m.get("quantity",0)} for m in meds],x="Medicine",y="Quantity",color="Medicine",title="Saved medicine quantities")
+        chart.update_layout(showlegend=False,height=330); st.plotly_chart(chart,use_container_width=True)
+    st.caption("MediTrack reminders are in-app only. They do not send background notifications or SMS.")
 
-# ================= 2. MY MEDICINES - ONLY NAME REQUIRED + FULL DETAIL =================
-if menu=="💊 My Medicines":
-    st.subheader("➕ Add New Medicine - Only Name Required ✅")
-    st.caption("Baaki sab Optional hai. Aap skip kar sakte hain.")
-    with st.form("add_med"):
-        col1,col2=st.columns(2)
-        with col1:
-            name=st.text_input("Medicine Name * (Zaroori)")
-            ing=st.text_input("Active Ingredient (Optional)")
-            strength=st.text_input("Strength (Optional) e.g. 500mg")
-            qty=st.number_input("Quantity (Optional)", min_value=0, value=0)
-        with col2:
-            expiry=st.date_input("Expiry Date (Optional)", value=None)
-            rem_time=st.time_input("Reminder Time (Optional)", value=None)
-            form=st.selectbox("Dosage Form (Optional)", ["","Tablet","Capsule","Syrup","Injection","Cream","Drops"])
-            notes=st.text_area("Notes (Optional)")
-        if st.form_submit_button("💾 Save Medicine", use_container_width=True):
-            if not name: st.error("Medicine Name zaroori hai!")
-            else:
-                rem_str=rem_time.strftime("%I:%M %p") if rem_time else ""
-                data["medicines"].append({"name":name,"ingredient":ing,"strength":strength,"qty":qty,"expiry":str(expiry) if expiry else "","reminder":rem_str,"form":form,"notes":notes})
-                add_history(data,"Saved Medicine",name); save_user(user,data); st.success(f"✅ {name} saved!"); st.rerun()
-    st.markdown("---")
-    st.subheader("📋 Saved Medicines - Click Any Medicine To See Full Detail")
-    if not data["medicines"]: st.info("Abhi koi medicine saved nahi hai.")
-    for i,m in enumerate(data["medicines"]):
-        with st.expander(f"💊 {m['name']}  |  {m.get('strength','')}  |  ⏰ {m.get('reminder') or 'No Reminder'}  |  📦 Qty: {m.get('qty') or 0}"):
-            info=get_info(m["name"])
-            st.markdown(f"""
-            <div class='med-box'>
-            <b>✅ Kis Kaam Aati Hai (Use):</b> {info['en_use']}<br><br>
-            <b>⚠️ Nuqsanat (Side Effects):</b> {info['en_side']}<br><br>
-            <b>🌟 Faide (Advantages):</b> {info['en_adv']}<br><br>
-            <b>📦 Quantity:</b> {m.get('qty') or 0} | <b>💊 Form:</b> {m.get('form') or '-'} | <b>🧪 Ingredient:</b> {m.get('ingredient') or '-'}<br>
-            <b>📅 Expiry:</b> {m.get('expiry') or '-'} | <b>⏰ Reminder:</b> {m.get('reminder') or 'No Reminder Set'}<br>
-            <b>📝 Notes:</b> {m.get('notes') or '-'}
-            </div>
-            """, unsafe_allow_html=True)
-            st.markdown(f"<div class='urdu'>Urdu Mein Istemal: {info['ur_use']}<br>Nuqsanat: {info['ur_side']}<br>Faide: {info['ur_adv']}</div>", unsafe_allow_html=True)
-            st.write("")
-            speak(info['en_use']+" Side effects "+info['en_side'],"en")
-            speak(info['ur_use'],"ur")
-            if st.button(f"🗑️ Delete {m['name']}", key=f"del{i}"):
-                data["medicines"].pop(i); save_user(user,data); st.rerun()
-
-# ================= 3. EXPLAINER =================
-if menu=="🔍 Medicine Explainer":
-    st.subheader("🔍 Medicine Explainer - English + Urdu + Voice")
-    q=st.text_input("Medicine ka naam likhein, e.g. Metformin, Panadol")
-    lang=st.radio("Language", ["English","Urdu","Both"], horizontal=True)
-    if st.button("Explain Medicine", use_container_width=True):
-        if q:
-            info=get_info(q); add_history(data,"Searched Medicine",q); save_user(user,data)
-            st.markdown(f"### 💊 {q.title()}")
-            if lang in ["English","Both"]:
-                st.markdown(f"<div class='med-box'><b>✅ Use:</b> {info['en_use']}<br><b>⚠️ Side Effects:</b> {info['en_side']}<br><b>🌟 Advantages:</b> {info['en_adv']}</div>", unsafe_allow_html=True)
-                speak(f"{info['en_use']}. Side effects {info['en_side']}","en")
-            if lang in ["Urdu","Both"]:
-                st.markdown(f"<div class='urdu'>Istemal: {info['ur_use']}<br>Nuqsanat: {info['ur_side']}<br>Faide: {info['ur_adv']}</div>", unsafe_allow_html=True)
-                speak(info['ur_use'],"ur")
-            st.warning("⚠️ Ye information sirf samajhne ke liye hai. Dawai hamesha doctor ke mashware se lein.")
-        else: st.error("Pehle medicine ka naam likhein")
-
-# ================= 4. INTERACTION =================
-if menu=="⚠️ Drug Interaction Checker":
-    st.subheader("⚠️ Drug Interaction Checker")
-    st.success("👉 Matlab: Kya 2 dawaiyan EK SATH lena SAFE hai ya NAHI? 🟢 Green = Safe, 🟡 Yellow = Caution, 🔴 Red = Dangerous")
-    c1,c2=st.columns(2)
-    with c1: m1=st.selectbox("Medicine 1", ["Metformin","Omeprazole","Paracetamol","Ibuprofen","Amoxicillin","Azithromycin","Cetirizine"])
-    with c2: m2=st.selectbox("Medicine 2", ["Omeprazole","Metformin","Paracetamol","Ibuprofen","Amoxicillin","Azithromycin","Cetirizine"])
-    if st.button("Check Safety - Kya Safe Hai?", use_container_width=True):
-        add_history(data,"Checked Interaction",f"{m1} + {m2}"); save_user(user,data)
-        pair=set([m1.lower(),m2.lower()])
-        if m1.lower()==m2.lower(): st.warning("Same medicine hai - double dose mat lein!")
-        elif pair=={"metformin","omeprazole"}:
-            st.markdown("<div class='yellow-box'><b>🟡 CAUTION - Thora Ehtiyat Karo</b><br>Omeprazole Metformin ko thora barha sakta hai. Pait kharab ho sakta hai. Doctor ko batayein.</div>", unsafe_allow_html=True)
-            st.markdown("<div class='urdu'>Thora ehtiyat karein, doctor ko zaroor batayein</div>", unsafe_allow_html=True)
-        elif pair=={"ibuprofen","paracetamol"}:
-            st.markdown("<div class='yellow-box'><b>🟡 CAUTION</b><br>Dono dard ki dawaiyan hain. Ek sath lene se pait par zor par sakta hai. Khana kha kar lein.</div>", unsafe_allow_html=True)
-        elif "amoxicillin" in pair and "azithromycin" in pair:
-            st.markdown("<div class='red-box'><b>🔴 DANGEROUS - Ek Sath Mat Lein</b><br>Dono antibiotics hain. Ek sath lene se side effects barh sakte hain.</div>", unsafe_allow_html=True)
+# ----------------------------- MEDICINES -----------------------------
+elif page=="My Medicines":
+    st.subheader("My medicines")
+    edit_options={"Add a new medicine":None}
+    edit_options.update({f"{m['name']} — {m.get('strength') or 'strength not entered'}":m for m in meds})
+    choice=st.selectbox("Choose an action",list(edit_options))
+    selected=edit_options[choice]
+    with st.form("medicine_form",clear_on_submit=selected is None):
+        a,b=st.columns(2)
+        name=a.text_input("Medicine / product name *",value=selected.get("name","") if selected else "")
+        ingredient=b.text_input("Active ingredient (if known)",value=selected.get("ingredient","") if selected else "")
+        strength=a.text_input("Strength as printed",value=selected.get("strength","") if selected else "")
+        form=b.selectbox("Form",["Not specified","Tablet","Capsule","Syrup","Drops","Cream / ointment","Injection","Inhaler","Other"],index=(["Not specified","Tablet","Capsule","Syrup","Drops","Cream / ointment","Injection","Inhaler","Other"].index(selected.get("form","Not specified")) if selected and selected.get("form") in ["Not specified","Tablet","Capsule","Syrup","Drops","Cream / ointment","Injection","Inhaler","Other"] else 0))
+        quantity=a.number_input("Quantity recorded",0,100000,int(selected.get("quantity",0)) if selected else 0)
+        low_stock=b.number_input("Low-stock alert level",0,100000,int(selected.get("low_stock",5)) if selected else 5)
+        expiry=a.date_input("Expiry date (optional)",value=date.fromisoformat(selected["expiry"]) if selected and selected.get("expiry") else None)
+        schedule=b.text_input("Schedule note (optional)",value=selected.get("schedule","") if selected else "",placeholder="Use only the schedule provided by your clinician")
+        notes=st.text_area("Notes",value=selected.get("notes","") if selected else "")
+        save=st.form_submit_button("Update medicine" if selected else "Save medicine",type="primary",use_container_width=True)
+    if save:
+        if not name.strip(): st.error("Enter the medicine name.")
         else:
-            st.markdown("<div class='green-box'><b>🟢 SAFE - Aam Tor Par Safe Hai</b><br>In dono mein bara khatra nahi. Phir bhi doctor ko batana behtar hai.</div>", unsafe_allow_html=True)
-            st.markdown("<div class='urdu'>Aam tor par safe hai, phir bhi doctor ko batayein</div>", unsafe_allow_html=True)
+            payload={"owner_id":current_uid(),"name":name.strip(),"ingredient":ingredient.strip(),"strength":strength.strip(),"form":form,"quantity":int(quantity),"low_stock":int(low_stock),"expiry":expiry.isoformat() if expiry else None,"schedule":schedule.strip(),"notes":notes.strip()}
+            try:
+                if selected: db_update("medicines",selected["id"],payload)
+                else: db_insert("medicines",payload)
+                log_event("Medicine saved",name); st.success("Saved to your profile."); st.rerun()
+            except Exception as e: st.error(str(e))
+    st.markdown("### Saved medicines")
+    if not meds: st.info("Your profile does not have any saved medicines yet.")
+    for m in meds:
+        with st.container(border=True):
+            a,b=st.columns([4,1]); a.markdown(f"**{m['name']}**"); a.caption(" · ".join(x for x in [m.get("ingredient"),m.get("strength"),m.get("form")] if x) or "No extra details")
+            a.write(f"Quantity: {m.get('quantity',0)} · Low-stock level: {m.get('low_stock',5)} · Expiry: {m.get('expiry') or 'Not entered'}")
+            if m.get("notes"): a.write(m["notes"])
+            if b.button("Medicine info",key=f"info_{m['id']}"): st.session_state.info_medicine=m["name"]; st.session_state.page_info=True; st.rerun()
+            if b.button("Delete",key=f"delete_{m['id']}"):
+                try: db_delete("medicines",m["id"]); log_event("Medicine deleted",m["name"]); st.rerun()
+                except Exception as e: st.error(str(e))
 
-# ================= 5. AI CHAT =================
-if menu=="🤖 AI Chat":
-    st.subheader("🤖 AI Chat - English + Urdu + Voice")
-    q=st.text_input("Apna sawal likhein...")
-    if st.button("Ask AI"):
-        if q:
-            ans="Aapke sawal ke liye: Dawai hamesha waqt par lein, khana aur pani ka khayal rakhein. Agar bukhar, dard ya allergy zyada ho to foran doctor se rabta karein. Khud se dose mat barhayein."
-            st.write(ans); st.markdown("<div class='urdu'>Dawai waqt par lein, pani zyada piyen, aur doctor se mashwara karein</div>", unsafe_allow_html=True)
-            speak(ans,"en"); speak("Dawai waqt par lein aur doctor se mashwara karein","ur")
-            data["chats"].append({"q":q,"time":now_str}); add_history(data,"AI Chat",q); save_user(user,data)
-    if data.get("chats"):
-        st.markdown("---"); st.write("**Old Chats:**")
-        for ch in reversed(data["chats"][-5:]): st.write(f"🕒 {ch['time']} - {ch['q']}")
+# ----------------------------- REMINDERS -----------------------------
+elif page=="Reminders":
+    st.subheader("Reminder planner")
+    st.caption("Enter the schedule provided by your healthcare professional. MediTrack does not choose doses or schedules.")
+    med_opts={"General reminder (not linked)":None}; med_opts.update({m["name"]:m["id"] for m in meds})
+    with st.form("reminder_form",clear_on_submit=True):
+        link=st.selectbox("Link to medicine",list(med_opts)); title=st.text_input("Reminder title")
+        a,b=st.columns(2); d=a.date_input("Start date",value=date.today()); tm=b.time_input("Time",value=time(9,0))
+        repeat=st.selectbox("Repeat",["Once","Daily","Weekly"])
+        save=st.form_submit_button("Create reminder",type="primary",use_container_width=True)
+    if save:
+        if not title.strip(): st.error("Enter a reminder title.")
+        elif d<date.today(): st.error("Choose today or a future date.")
+        else:
+            linked=next((m for m in meds if m["id"]==med_opts[link]),None)
+            try:
+                db_insert("reminders",{"owner_id":current_uid(),"medicine_id":med_opts[link],"medicine_name":linked["name"] if linked else title.strip(),"title":title.strip(),"remind_date":d.isoformat(),"remind_time":tm.strftime("%H:%M:%S"),"repeat_rule":repeat})
+                log_event("Reminder created",title); st.success("Reminder saved."); st.rerun()
+            except Exception as e: st.error(str(e))
+    st.markdown("### Scheduled reminders")
+    now=datetime.now()
+    for rem in reminders:
+        upcoming=occurrences(rem,date.today()-timedelta(days=30),date.today()+timedelta(days=7))
+        for scheduled in upcoming:
+            dt=datetime.strptime(scheduled,"%Y-%m-%d %H:%M")
+            event=next((x for x in doses if x.get("reminder_id")==rem["id"] and x.get("scheduled_for")==scheduled),None)
+            status=event["status"] if event else ("Missed" if dt<now else "Upcoming")
+            if dt<now-timedelta(days=30): continue
+            with st.container(border=True):
+                a,b=st.columns([3,1]); a.markdown(f"**{rem.get('medicine_name') or rem['title']}**"); a.caption(f"{display_dt(scheduled.replace(' ','T'))} · {rem.get('repeat_rule','Once')}"); b.markdown(f"**{status}**")
+                if dt<=now and not event:
+                    x,y=st.columns(2)
+                    if x.button("Mark taken",key=f"taken_{rem['id']}_{scheduled}"):
+                        try: add_activity_dose(rem,scheduled,"Taken"); st.rerun()
+                        except Exception as e: st.error(str(e))
+                    if y.button("Mark skipped",key=f"skip_{rem['id']}_{scheduled}"):
+                        try: add_activity_dose(rem,scheduled,"Skipped"); st.rerun()
+                        except Exception as e: st.error(str(e))
+                if b.button("Delete reminder",key=f"delrem_{rem['id']}"):
+                    try: db_delete("reminders",rem["id"]); log_event("Reminder deleted",rem["title"]); st.rerun()
+                    except Exception as e: st.error(str(e))
 
-# ================= 6. HISTORY =================
-if menu=="📜 History":
-    st.subheader("📜 History - Patient Apni Poori History Dekh Sakta Hai")
-    if not data["history"]: st.info("Abhi koi history nahi. Medicine search ya save karein.")
-    for h in reversed(data["history"]):
-        st.markdown(f"<div class='med-box'>🕒 <b>{h['time']}</b> | <b>{h['action']}</b> - {h['detail']}</div>", unsafe_allow_html=True)
-    if data["history"]:
-        if st.button("📄 Download History as CSV"):
-            df=pd.DataFrame(data["history"]); st.download_button("Download Now", df.to_csv(index=False), "history.csv", "text/csv")
-        if st.button("Clear History"):
-            data["history"]=[]; save_user(user,data); st.rerun()
+# ----------------------------- INTAKE HISTORY -----------------------------
+elif page=="Intake History":
+    st.subheader("Intake history")
+    st.caption("Times are shown in 12-hour format. Missed entries are derived from past reminders without a recorded status.")
+    start=st.date_input("From",value=date.today()-timedelta(days=30),key="history_from"); end=st.date_input("To",value=date.today(),key="history_to")
+    if start>end: st.error("The start date must be before the end date."); st.stop()
+    rows=[]
+    for d in doses:
+        try: dt=datetime.strptime(d["scheduled_for"],"%Y-%m-%d %H:%M")
+        except Exception: continue
+        if start<=dt.date()<=end: rows.append({"Medicine":d.get("medicine_name",""),"Scheduled":dt.strftime("%d %b %Y, %I:%M %p"),"Status":d.get("status",""),"Recorded":display_dt(d.get("recorded_at",""))})
+    for rem in reminders:
+        for scheduled in occurrences(rem,start,end):
+            dt=datetime.strptime(scheduled,"%Y-%m-%d %H:%M")
+            if dt>=datetime.now(): continue
+            exists=any(d.get("reminder_id")==rem["id"] and d.get("scheduled_for")==scheduled for d in doses)
+            if not exists: rows.append({"Medicine":rem.get("medicine_name") or rem["title"],"Scheduled":dt.strftime("%d %b %Y, %I:%M %p"),"Status":"Missed","Recorded":"Automatically identified"})
+    rows.sort(key=lambda x:datetime.strptime(x["Scheduled"],"%d %b %Y, %I:%M %p"),reverse=True)
+    if rows:
+        counts={s:sum(x["Status"]==s for x in rows) for s in ["Taken","Skipped","Missed"]}
+        a,b,c=st.columns(3); a.metric("Taken",counts["Taken"]); b.metric("Skipped",counts["Skipped"]); c.metric("Missed",counts["Missed"])
+        fig=px.pie([{"Status":k,"Count":v} for k,v in counts.items()],names="Status",values="Count",hole=.55,title="Intake status")
+        st.plotly_chart(fig,use_container_width=True)
+        fig2=px.histogram(rows,x="Scheduled",color="Status",title="Intake events over time",barmode="stack")
+        st.plotly_chart(fig2,use_container_width=True)
+        st.dataframe(rows,use_container_width=True,hide_index=True)
+    else: st.info("No intake records found for this date range.")
 
-# ================= 7. DOCTOR NOTES =================
-if menu=="👨‍⚕️ Doctor Notes":
-    st.subheader("👨‍⚕️ Doctor Notes")
-    st.write("Doctor ne jo kaha, yahan likh lein taake bhoolein nahi.")
-    note=st.text_area("Doctor ki hidayat likhein...")
-    if st.button("Save Doctor Note"):
-        add_history(data,"Doctor Note",note[:50]); save_user(user,data); st.success("Note saved in History ✅")
-*`requirements.txt` bhi ye rakhna:*
-streamlit
-pandas
-Paste > Save > Streamlit Cloud > Reboot > Test karein.
+# ----------------------------- AI ASSISTANT -----------------------------
+elif page=="AI Assistant":
+    st.subheader("AI medicine chat and voice")
+    st.caption("Ask a medicine-information question by typing or recording your voice. Replies can be read aloud.")
+    language=st.selectbox("Language",["English","Urdu"])
+    st.info("General information only. Do not use MediTrack to diagnose, choose a medicine, or change a prescribed dose. Verify important details with a pharmacist or clinician.")
+    if "chat_messages" not in st.session_state: st.session_state.chat_messages=[]
+    for msg in st.session_state.chat_messages[-12:]:
+        with st.chat_message(msg["role"]): st.markdown(msg["content"])
+    question=st.chat_input("Ask a medicine-related question…")
+    with st.expander("🎙️ Ask with your voice"):
+        recording=st.audio_input("Record your question")
+        if recording and st.button("Convert voice to text"):
+            try: st.session_state.voice_question=speech_to_text(recording,language); st.success("Voice converted. Review the words below.")
+            except Exception as e: st.error(str(e))
+        if st.session_state.get("voice_question"):
+            st.text_area("Recognized question",key="voice_question")
+            if st.button("Send voice question"):
+                question=st.session_state.voice_question
+    if question:
+        try:
+            answer=ask_ai(question,language,st.session_state.chat_messages)
+            st.session_state.chat_messages.extend([{"role":"user","content":question},{"role":"assistant","content":answer}])
+            st.session_state.last_answer=answer; log_event("AI question",question[:150]); st.rerun()
+        except Exception as e: st.error(f"AI request failed: {e}")
+    if st.session_state.get("last_answer"):
+        if st.button("🔊 Read latest answer aloud"):
+            try: st.audio(speak(st.session_state.last_answer,language),format="audio/mp3")
+            except Exception as e: st.error(f"Voice output unavailable: {e}")
+    if st.button("Clear chat from this session"):
+        st.session_state.chat_messages=[]; st.session_state.last_answer=""; st.rerun()
 
-Ho gaya? *"Done"* likh dein, main next check kar dunga.
+# ----------------------------- MEDICINE INFO -----------------------------
+elif page=="Medicine Information":
+    st.subheader("Medicine information")
+    st.caption("Search by medicine name or active ingredient. Public databases have different country coverage and may not match local packaging.")
+    saved_names=[m["name"] for m in meds]
+    query=st.text_input("Medicine name or active ingredient",value=st.session_state.get("info_medicine", ""),placeholder="e.g. paracetamol")
+    if saved_names:
+        chosen=st.selectbox("Or choose one of your saved medicines",["Choose a saved medicine"]+saved_names)
+        if chosen!="Choose a saved medicine": query=chosen
+    if st.button("Find medicine information",type="primary"):
+        if not query.strip(): st.warning("Enter a medicine name.")
+        else:
+            try:
+                data=medicine_lookup(query.strip()); st.session_state.lookup_result=data; st.session_state.lookup_name=query.strip(); log_event("Medicine information search",query.strip())
+            except Exception as e: st.error(str(e))
+    if st.session_state.get("lookup_result") and st.session_state.get("lookup_name"):
+        data=st.session_state.lookup_result; st.markdown(f"### {st.session_state.lookup_name}")
+        if data["terms"]:
+            st.markdown("**Medicine terminology matches**")
+            for item in data["terms"][:10]: st.write(f"• {item.get('name','')} · RxCUI {item.get('rxcui','')}")
+        if data.get("medline"):
+            st.markdown("**Patient-friendly medicine information**")
+            for item in data["medline"]:
+                st.markdown(f"- [{item['title']}]({item['url']}) · MedlinePlus")
+        if data["labels"]:
+            for rec in data["labels"]:
+                meta=rec.get("openfda",{}); st.markdown("**Label: "+", ".join(meta.get("brand_name",[]) or meta.get("generic_name",[]) or ["Medicine"])+"**")
+                st.caption("Source: US FDA public drug-label database")
+                for field,label in [("indications_and_usage","Common uses / indications"),("dosage_and_administration","Label administration information"),("warnings","Warnings"),("contraindications","Contraindications"),("adverse_reactions","Possible adverse reactions"),("drug_interactions","Interactions"),("storage_and_handling","Storage")]:
+                    values=rec.get(field,[])
+                    if values:
+                        with st.expander(label): st.write(values[0][:2500])
+        if not data["labels"] and not data["terms"]: st.info("No matching public record was found. Try the active ingredient or check the package leaflet with a pharmacist.")
+        st.warning("Medicine information is not complete worldwide. Product names, approvals and labels vary by country. Confirm against the exact local package leaflet and a pharmacist. Do not use this information to decide or change a dose.")
+
+# ----------------------------- ACTIVITY -----------------------------
+elif page=="Activity History":
+    st.subheader("Your activity")
+    rows=db_get("activity",{"select":"category,details,created_at","order":"created_at.desc","limit":"150"})
+    if not rows: st.info("No activity yet.")
+    for row in rows:
+        with st.container(border=True): st.markdown(f"**{row['category']}**"); st.write(row["details"]); st.caption(display_dt(row["created_at"]))
+
+# ----------------------------- SETTINGS -----------------------------
+elif page=="Settings":
+    st.subheader("Settings")
+    st.markdown("### Profile")
+    st.write(f"Signed in as **{st.session_state.get('profile_name', '')}**")
+    st.markdown("### Appearance")
+    st.write("Choose System, Light or Dark from the sidebar. The selection applies across MediTrack.")
+    st.markdown("### About MediTrack")
+    st.write("MediTrack helps organize medicine information, reminders and intake records. It is not a medical device and does not diagnose, prescribe or provide personal dosing advice.")
+    st.markdown("### Privacy")
+    st.write("Your records are linked to your signed-in account. Database access is protected by account-based row-level security. Do not enter information you would not want stored in an online service.")
+    st.markdown("### AI services")
+    st.write("AI chat uses Groq. Voice recognition uses Whisper. Speech output uses Edge TTS with a gTTS fallback. Service availability and free-tier limits may vary.")
+
+st.markdown("---")
+st.caption("MediTrack · Keep your medicine records organized. Verify medicine information with a qualified healthcare professional.")
