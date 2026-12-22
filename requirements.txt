@@ -1,2 +1,6 @@
 streamlit
-pandas
+requests
+plotly
+groq
+gTTS
+edge-tts
