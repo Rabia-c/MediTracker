@@ -1,4 +1,4 @@
-import os, io, re, json, uuid, asyncio, hashlib, xml.etree.ElementTree as ET
+import os, io, re, json, uuid, asyncio, hashlib, unicodedata, xml.etree.ElementTree as ET
 from datetime import datetime, date, time, timedelta
 
 import requests
@@ -122,15 +122,33 @@ def occurrences(rem, start_day, end_day):
     return out
 
 def groq_client(): return Groq(api_key=GROQ_KEY) if GROQ_KEY else None
-SAFETY_PROMPT="""You are MediTrack's medicine information assistant. Answer medicine-information questions only. Provide general educational information, not diagnosis, prescribing, personal dosing, or treatment changes. Never calculate an individual dose or advise starting/stopping a medicine. Do not identify loose tablets from appearance. State uncertainty, distinguish general information from verified label facts, and advise checking the local package leaflet with a pharmacist or qualified clinician. For urgent symptoms, advise contacting local emergency services or a qualified professional. Keep answers concise and understandable. Do not invent citations or claim global availability."""
+SAFETY_PROMPT="""You are MediTrack's medicine information assistant. Answer medicine-information questions only. Give the direct answer first in 2 to 5 short sentences or a few brief bullets. Use simple language and avoid unnecessary background. Provide general educational information, not diagnosis, prescribing, personal dosing, or treatment changes. Never calculate an individual dose or advise starting/stopping a medicine. Do not identify loose tablets from appearance. State uncertainty, distinguish general information from verified label facts, and advise checking the local package leaflet with a pharmacist or qualified clinician. For urgent symptoms, advise contacting local emergency services or a qualified professional. Do not invent citations or claim global availability."""
 def ask_ai(question, language, history):
     client=groq_client()
     if not client: raise RuntimeError("Add GROQ_API_KEY in Streamlit Secrets to enable AI features.")
     msgs=[{"role":"system","content":SAFETY_PROMPT+f" Reply in {language}."}]
     msgs.extend(history[-8:]); msgs.append({"role":"user","content":question})
-    res=client.chat.completions.create(model=CHAT_MODEL,messages=msgs,temperature=.25,max_completion_tokens=500)
+    res=client.chat.completions.create(model=CHAT_MODEL,messages=msgs,temperature=.2,max_completion_tokens=350)
     answer=res.choices[0].message.content
     if not answer: raise RuntimeError("The AI returned an empty response. Try again.")
+    return answer.strip()
+
+def bilingual_medicine_info(name, ingredient="", strength=""):
+    client=groq_client()
+    if not client: raise RuntimeError("Add GROQ_API_KEY in Streamlit Secrets to enable bilingual medicine information.")
+    details=f"Medicine: {name}. Active ingredient: {ingredient or 'not provided'}. Strength: {strength or 'not provided'}."
+    prompt=("Give concise, general medicine education in BOTH English and Urdu. Use these sections in each language: "
+            "What it is commonly used for, how it works, common side effects, important precautions. "
+            "Do not give dosage instructions, do not tell the user to start/stop/change treatment, and do not assume a brand's ingredient or strength. "
+            "If the exact medicine or ingredient is uncertain, say so clearly and ask the user to check the package. "
+            "Keep each language brief and easy to understand. Mark that details can vary by country and product.\n\n"+details)
+    res=client.chat.completions.create(
+        model=CHAT_MODEL,
+        messages=[{"role":"system","content":SAFETY_PROMPT+" Provide the requested bilingual reference summary."},
+                  {"role":"user","content":prompt}],
+        temperature=.15,max_completion_tokens=700)
+    answer=res.choices[0].message.content
+    if not answer: raise RuntimeError("The medicine information service returned an empty answer.")
     return answer.strip()
 
 def speech_to_text(audio, language):
@@ -141,7 +159,21 @@ def speech_to_text(audio, language):
     return res.text
 
 def speak(text, language):
-    clean=re.sub(r"[*_#>`]","",str(text))[:3000]
+    # Remove markdown, URLs, emoji and decorative symbols before speech synthesis.
+    clean=re.sub(r"https?://\S+", " ", str(text))
+    clean=re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", clean)
+    clean=re.sub(r"[`*_#>~|]", " ", clean)
+    # Keep a pause between sentences; remove punctuation and symbol characters
+    # so the voice reads the words rather than names of signs or formatting.
+    clean=re.sub(r"[.!?؟۔]+", "\n", clean)
+    clean=re.sub(r"(?<=\d)[.,](?=\d)", "DECIMALPOINT", clean)
+    cleaned=[]
+    for ch in clean:
+        category=unicodedata.category(ch)[0]
+        cleaned.append(ch if category not in {"P", "S", "C"} else " ")
+    clean="".join(cleaned).replace("DECIMALPOINT", " point ")
+    clean=re.sub(r"[\t\r ]+", " ", clean)
+    clean=re.sub(r" *\n *", "\n", clean).strip()[:3000]
     voice="ur-PK-UzmaNeural" if language=="Urdu" else "en-PK-AsadNeural"
     async def generate():
         c=edge_tts.Communicate(clean,voice); out=[]
@@ -299,6 +331,10 @@ except Exception:
     st.warning("Your session expired. Please sign in again. Your saved cloud data is unchanged.")
     auth_screen(); st.stop()
 
+# Apply navigation requests before creating the sidebar radio widget.
+if st.session_state.pop("go_to_medicine_info", False):
+    st.session_state.menu_choice = "🌍 Medicine Information"
+
 # ----------------------------- SIDEBAR -----------------------------
 with st.sidebar:
     st.markdown("<div style='font-size:27px;font-weight:800;color:#fff'>✚ MediTrack</div><div style='font-size:11px;letter-spacing:1.5px;color:#C4D5E5'>SMART MEDICINE MANAGEMENT</div>",unsafe_allow_html=True)
@@ -310,7 +346,7 @@ with st.sidebar:
         st.rerun()
     st.divider()
     st.session_state.theme_choice=st.selectbox("Appearance",["System","Light","Dark"],index=["System","Light","Dark"].index(st.session_state.theme_choice))
-    page=st.radio("MENU",["📊 Dashboard","💊 My Medicines","⏰ Reminders","🗓️ Intake History","🤖 AI Assistant","🌍 Medicine Information","🕘 Activity History","⚙️ Settings"])
+    page=st.radio("MENU",["📊 Dashboard","💊 My Medicines","⏰ Reminders","🗓️ Intake History","🤖 AI Assistant","🌍 Medicine Information","🕘 Activity History","⚙️ Settings"],key="menu_choice")
     page=page.split(" ",1)[1]
 
 # ----------------------------- LOAD USER DATA -----------------------------
@@ -353,7 +389,9 @@ elif page=="My Medicines":
     st.subheader("My medicines")
     edit_options={"Add a new medicine":None}
     edit_options.update({f"{m['name']} — {m.get('strength') or 'strength not entered'}":m for m in meds})
-    choice=st.selectbox("Choose an action",list(edit_options))
+    preferred_id=st.session_state.pop("edit_medicine_id",None)
+    preferred_index=next((i for i,(label,item) in enumerate(edit_options.items()) if item and item.get("id")==preferred_id),0)
+    choice=st.selectbox("Choose an action",list(edit_options),index=preferred_index)
     selected=edit_options[choice]
     with st.form("medicine_form",clear_on_submit=selected is None):
         a,b=st.columns(2)
@@ -380,11 +418,17 @@ elif page=="My Medicines":
     if not meds: st.info("Your profile does not have any saved medicines yet.")
     for m in meds:
         with st.container(border=True):
-            a,b=st.columns([4,1]); a.markdown(f"**{m['name']}**"); a.caption(" · ".join(x for x in [m.get("ingredient"),m.get("strength"),m.get("form")] if x) or "No extra details")
+            a,b,c=st.columns([4,1,1]); a.markdown(f"**{m['name']}**"); a.caption(" · ".join(x for x in [m.get("ingredient"),m.get("strength"),m.get("form")] if x) or "No extra details")
             a.write(f"Quantity: {m.get('quantity',0)} · Low-stock level: {m.get('low_stock',5)} · Expiry: {m.get('expiry') or 'Not entered'}")
             if m.get("notes"): a.write(m["notes"])
-            if b.button("Medicine info",key=f"info_{m['id']}"): st.session_state.info_medicine=m["name"]; st.session_state.page_info=True; st.rerun()
-            if b.button("Delete",key=f"delete_{m['id']}"):
+            if b.button("Edit",key=f"edit_{m['id']}"):
+                st.session_state.edit_medicine_id=m["id"]; st.rerun()
+            if c.button("Medicine info",key=f"info_{m['id']}"):
+                st.session_state.info_medicine=m["name"]
+                st.session_state.auto_lookup_info=True
+                st.session_state.go_to_medicine_info=True
+                st.rerun()
+            if c.button("Delete",key=f"delete_{m['id']}"):
                 try: db_delete("medicines",m["id"]); log_event("Medicine deleted",m["name"]); st.rerun()
                 except Exception as e: st.error(str(e))
 
@@ -395,7 +439,14 @@ elif page=="Reminders":
     med_opts={"General reminder (not linked)":None}; med_opts.update({m["name"]:m["id"] for m in meds})
     with st.form("reminder_form",clear_on_submit=True):
         link=st.selectbox("Link to medicine",list(med_opts)); title=st.text_input("Reminder title")
-        a,b=st.columns(2); d=a.date_input("Start date",value=date.today()); tm=b.time_input("Time",value=time(9,0))
+        a,b=st.columns(2); d=a.date_input("Start date",value=date.today())
+        default_hour=9; default_minute=0; default_period="AM"
+        hcol,mcol,pcol=st.columns(3)
+        hour12=hcol.selectbox("Hour",list(range(1,13)),index=8)
+        minute=mcol.selectbox("Minute",list(range(0,60)),format_func=lambda x:f"{x:02d}")
+        period=pcol.selectbox("AM / PM",["AM","PM"])
+        hour24=(hour12 % 12) + (12 if period=="PM" else 0)
+        tm=time(hour24,minute)
         repeat=st.selectbox("Repeat",["Once","Daily","Weekly"])
         save=st.form_submit_button("Create reminder",type="primary",use_container_width=True)
     if save:
@@ -499,14 +550,34 @@ elif page=="Medicine Information":
     if saved_names:
         chosen=st.selectbox("Or choose one of your saved medicines",["Choose a saved medicine"]+saved_names)
         if chosen!="Choose a saved medicine": query=chosen
-    if st.button("Find medicine information",type="primary"):
+    run_lookup = st.button("Find medicine information",type="primary")
+    run_lookup = run_lookup or st.session_state.pop("auto_lookup_info", False)
+    if run_lookup:
         if not query.strip(): st.warning("Enter a medicine name.")
         else:
             try:
                 data=medicine_lookup(query.strip()); st.session_state.lookup_result=data; st.session_state.lookup_name=query.strip(); log_event("Medicine information search",query.strip())
+                st.session_state.medicine_bilingual_summary=""
+                try:
+                    matched=next((m for m in meds if m["name"].lower()==query.strip().lower()),None)
+                    st.session_state.medicine_bilingual_summary=bilingual_medicine_info(query.strip(),matched.get("ingredient","") if matched else "",matched.get("strength","") if matched else "")
+                    st.session_state.medicine_bilingual_error=""
+                except Exception as ai_error:
+                    st.session_state.medicine_bilingual_error=str(ai_error)
             except Exception as e: st.error(str(e))
     if st.session_state.get("lookup_result") and st.session_state.get("lookup_name"):
         data=st.session_state.lookup_result; st.markdown(f"### {st.session_state.lookup_name}")
+        st.markdown("#### Medicine overview in English and Urdu")
+        if st.session_state.get("medicine_bilingual_summary"):
+            st.markdown(st.session_state.medicine_bilingual_summary)
+        else:
+            st.warning("Bilingual summary is not available right now. " + st.session_state.get("medicine_bilingual_error", "Try again later."))
+            if st.button("Retry bilingual information"):
+                try:
+                    matched=next((m for m in meds if m["name"].lower()==st.session_state.lookup_name.lower()),None)
+                    st.session_state.medicine_bilingual_summary=bilingual_medicine_info(st.session_state.lookup_name,matched.get("ingredient","") if matched else "",matched.get("strength","") if matched else "")
+                    st.session_state.medicine_bilingual_error=""; st.rerun()
+                except Exception as e: st.error(str(e))
         if data["terms"]:
             st.markdown("**Medicine terminology matches**")
             for item in data["terms"][:10]: st.write(f"• {item.get('name','')} · RxCUI {item.get('rxcui','')}")
