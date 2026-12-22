@@ -1,4 +1,4 @@
-import os, io, re, json, uuid, asyncio, xml.etree.ElementTree as ET
+import os, io, re, json, uuid, asyncio, hashlib, xml.etree.ElementTree as ET
 from datetime import datetime, date, time, timedelta
 
 import requests
@@ -192,13 +192,21 @@ def medicine_lookup(name):
     return result
 
 # ----------------------------- AUTH -----------------------------
-def make_login_email(name):
-    """Create a consistent internal login ID from a user's chosen name."""
+def make_login_email(name, pin=None):
+    """
+    Create a private, consistent Supabase login ID.
+    Including the PIN-derived hash allows two people to use the same display
+    name when they choose different PINs. The PIN itself is never placed in
+    the email identifier.
+    """
     clean = re.sub(r"[^a-z0-9]", "", name.lower())
     if len(clean) < 3:
         raise ValueError("Please use a name with at least 3 English letters or numbers.")
-    # This is an internal identifier, not an email inbox.
-    return clean + "@meditrack.local"
+    if pin is None:
+        # Legacy ID, kept only so profiles created by the previous app can log in.
+        return clean + "@meditrack.local"
+    digest = hashlib.sha256((clean + ":" + pin).encode("utf-8")).hexdigest()[:20]
+    return "u" + digest + "@meditrack.app"
 
 def auth_screen():
     st.markdown("<div class='hero'><h1>✚ MediTrack</h1><p>Your personal medicine organizer</p></div>",unsafe_allow_html=True)
@@ -215,8 +223,15 @@ def auth_screen():
                 st.error("Enter your name and exactly 6 digits.")
             else:
                 try:
-                    login_id = make_login_email(name.strip())
-                    data = auth_request("token?grant_type=password", {"email": login_id, "password": pin})
+                    # New profiles use a PIN-derived internal ID. Try it first.
+                    # The second attempt supports accounts made with the older version.
+                    login_id = make_login_email(name.strip(), pin)
+                    try:
+                        data = auth_request("token?grant_type=password", {"email": login_id, "password": pin})
+                    except Exception:
+                        legacy_id = make_login_email(name.strip())
+                        data = auth_request("token?grant_type=password", {"email": legacy_id, "password": pin})
+                        login_id = legacy_id
                     st.session_state.access_token = data["access_token"]
                     st.session_state.refresh_token = data.get("refresh_token", "")
                     st.session_state.user_id = data["user"]["id"]
@@ -241,7 +256,7 @@ def auth_screen():
                 st.error("The PINs do not match.")
             else:
                 try:
-                    login_id = make_login_email(name2.strip())
+                    login_id = make_login_email(name2.strip(), pin2)
                     data = auth_request("signup", {"email": login_id, "password": pin2, "data": {"display_name": name2.strip()}})
                     if data.get("access_token") and data.get("user"):
                         st.session_state.access_token = data["access_token"]
@@ -254,8 +269,16 @@ def auth_screen():
                         st.rerun()
                     else:
                         st.success("Profile created. Now log in with your name and PIN.")
-                except Exception:
-                    st.error("Could not create this profile. The name may already be in use. Try a different name.")
+                except Exception as e:
+                    # Show the real Supabase message so setup problems can be fixed
+                    # instead of incorrectly blaming the chosen display name.
+                    message = str(e)
+                    if "already registered" in message.lower() or "already exists" in message.lower():
+                        st.error("A profile with this name and PIN combination already exists. Try Login, or create it with a different PIN.")
+                    elif "email" in message.lower() and ("invalid" in message.lower() or "confirm" in message.lower()):
+                        st.error("Supabase rejected the internal login address. In Supabase Authentication settings, turn OFF email confirmation, then try again. Details: " + message[:250])
+                    else:
+                        st.error("Profile creation failed. Supabase says: " + message[:350])
     st.caption("Prototype login: choose a unique name. Do not use a PIN you use for banking or other important accounts.")
 
 if not config_ok():
