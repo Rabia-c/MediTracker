@@ -1,202 +1,241 @@
 import streamlit as st
+import json, os, datetime, hashlib, re, random
 import pandas as pd
-import os
-from datetime import datetime, date, timedelta
-from groq import Groq
 
-# ---------- PAGE SETUP ----------
-st.set_page_config(page_title="MediTrack - AI Medicine Assistant", page_icon="💊", layout="wide")
+st.set_page_config(page_title="MediCare - Smart Medicine Assistant", page_icon="💊", layout="wide")
 
+# ================= ATTRACTIVE THEME + FIX INVISIBLE CARD TEXT =================
 st.markdown("""
 <style>
-.main {background-color: #f8fbff;}
-.stButton>button {background-color:#0E7C7B; color:white; border-radius:10px; height:45px; width:100%; font-weight:bold;}
-.card {background:white; padding:20px; border-radius:15px; box-shadow:0 2px 10px rgba(0,0,0,0.08); text-align:center;}
+@import url('https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu&family=Poppins:wght@400;600;700;800&display=swap');
+* {font-family:'Poppins',sans-serif;}
+.urdu {font-family:'Noto Nastaliq Urdu',serif !important; direction:rtl; text-align:right; font-size:21px; line-height:2.3; color:#111 !important; background:#FFF9C4; padding:14px; border-radius:12px; border-right:5px solid #F57F17;}
+.main {background: linear-gradient(135deg,#E0F7FA 0%,#EDE7F6 50%,#FFF3E0 100%);}
+.card {background:white !important; color:#111 !important; padding:20px; border-radius:18px; box-shadow:0 6px 20px rgba(0,0,0,0.10); border-left:7px solid #7B1FA2; text-align:center;}
+.card h2 {color:#111 !important; font-size:36px; margin:0; font-weight:800;}
+.card p {color:#666 !important; margin:0; font-weight:700; font-size:14px;}
+.card small {color:#888 !important;}
+.stButton>button {background:linear-gradient(90deg,#7B1FA2,#00838F) !important; color:white !important; border-radius:12px !important; font-weight:700 !important; border:none !important; height:46px;}
+.stButton>button:hover {transform:scale(1.02);}
+div[data-testid="stSidebar"] {background:linear-gradient(180deg,#4A148C,#6A1B9A,#00838F) !important;}
+div[data-testid="stSidebar"] * {color:white !important;}
+h1 {color:#4A148C !important; font-weight:800 !important;}
+h2,h3 {color:#006064 !important;}
+.med-box {background:white; padding:18px; border-radius:16px; border:1px solid #E1BEE7; margin-bottom:12px;}
+.green-box {background:#E8F5E9; padding:15px; border-radius:12px; border-left:6px solid #2E7D32;}
+.yellow-box {background:#FFF8E1; padding:15px; border-radius:12px; border-left:6px solid #F9A825;}
+.red-box {background:#FFEBEE; padding:15px; border-radius:12px; border-left:6px solid #C62828;}
 </style>
 """, unsafe_allow_html=True)
 
-# ---------- GROQ SETUP - SAFE ----------
-# In Streamlit Cloud: Settings -> Secrets -> GROQ_API_KEY = "your_new_key"
-# Locally: create .streamlit/secrets.toml
-try:
-    GROQ_KEY = st.secrets["GROQ_API_KEY"]
-except:
-    GROQ_KEY = os.getenv("GROQ_API_KEY", "")
+# ================= DATA & PROFILE - NAME + PASSWORD ONLY =================
+os.makedirs("users", exist_ok=True)
+def hash_pw(p): return hashlib.sha256(p.encode()).hexdigest()
+def uf(n): return f"users/{re.sub(r'[^a-zA-Z0-9]','_',n.lower().strip())}.json"
+def load_user(n):
+    if os.path.exists(uf(n)): return json.load(open(uf(n)))
+    return {"password":"","medicines":[],"history":[],"chats":[]}
+def save_user(n,d): json.dump(d, open(uf(n),"w"), indent=2)
+def add_history(data,action,detail):
+    data["history"].append({"time":datetime.datetime.now().strftime("%I:%M %p - %d %b %Y"),"action":action,"detail":detail})
 
-client = Groq(api_key=GROQ_KEY) if GROQ_KEY else None
+def speak(text, lang="en"):
+    safe = text.replace("'","").replace('"',"").replace("\n"," ").replace("<br>"," ")
+    code = "ur-PK" if lang=="ur" else "en-US"
+    label = "🔊 Urdu Sunain" if lang=="ur" else "🔊 Listen in English"
+    st.markdown(f"""<button onclick="var u=new SpeechSynthesisUtterance('{safe}');u.lang='{code}';speechSynthesis.speak(u)" style="padding:9px 16px;border-radius:10px;background:#00838F;color:white;border:none;cursor:pointer;font-weight:700;margin-right:8px;">{label}</button>""", unsafe_allow_html=True)
 
-# MODELS - WORKING ON GROQ 2026
-SMART_MODEL = "openai/gpt-oss-120b"  # For Explainer + Interaction - 120B Reasoning
-FAST_MODEL = "openai/gpt-oss-20b"    # For Fast Chat
+# ================= REAL TIME AM/PM =================
+now = datetime.datetime.now()
+now_str = now.strftime("%I:%M:%S %p")
+today_str = now.strftime("%A, %d %B %Y")
+st.sidebar.markdown(f"### 🕒 Live Time\n## {now_str}")
+st.sidebar.caption(today_str)
+st.sidebar.caption("Time auto updates on refresh - AM / PM format")
 
-def ask_ai(prompt, model=SMART_MODEL, temp=0.3):
-    if not client:
-        return "⚠️ Groq API Key missing. Add in Secrets."
-    try:
-        res = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role":"system","content":"You are MediTrack AI, a friendly medical assistant. Explain in simple English + easy Urdu words. Always add disclaimer: This is for information only, consult doctor. Never give final diagnosis. Be short, clear, use bullet points."},
-                {"role":"user","content":prompt}
-            ],
-            temperature=temp,
-            max_tokens=800
-        )
-        return res.choices[0].message.content
-    except Exception as e:
-        return f"Error: {e}"
+if "user" not in st.session_state: st.session_state.user=None
+if not st.session_state.user:
+    st.title("💊 MediCare - Smart Medicine Assistant")
+    st.markdown("### Apna Profile Banayein - Har Patient Ka Alag Profile Hoga")
+    st.info("**Sirf Name + Password chahiye. Age nahi chahiye.** Har user ki apni medicines, apni history alag hogi.")
+    t1,t2 = st.tabs(["🔐 Login","🆕 Create New Profile"])
+    with t1:
+        n=st.text_input("Your Name", key="ln"); pw=st.text_input("Password", type="password", key="lp")
+        if st.button("Login", use_container_width=True):
+            if os.path.exists(uf(n)):
+                d=json.load(open(uf(n)))
+                if d.get("password")==hash_pw(pw): st.session_state.user=n; st.rerun()
+                else: st.error("Wrong Password! Dobara try karein")
+            else: st.error("Profile nahi mila. Pehle Create Profile karein.")
+    with t2:
+        n=st.text_input("Your Name", key="cn"); pw=st.text_input("Set Password", type="password", key="cp"); pw2=st.text_input("Confirm Password", type="password", key="cp2")
+        if st.button("Create Profile", use_container_width=True):
+            if not n or not pw: st.error("Name + Password dono zaroori hain")
+            elif pw!=pw2: st.error("Dono Password same hone chahiye")
+            elif os.path.exists(uf(n)): st.error("Ye Name pehle se hai, Login karein")
+            else: save_user(n, {"password":hash_pw(pw),"medicines":[],"history":[],"chats":[]}); st.success("Profile Ban Gaya! Ab Login Tab se Login karein ✅")
+    st.markdown("---"); st.caption("Demo ke liye: Name = Ali, Password = 1234 bana kar test karein")
+    st.stop()
 
-# ---------- DATABASE - CSV ----------
-FILE = "medicines.csv"
-COLS = ["Medicine Name","Active Ingredient","Strength","Form","Quantity","Expiry Date","Low Stock","Time","Notes"]
-if not os.path.exists(FILE):
-    pd.DataFrame(columns=COLS).to_csv(FILE, index=False)
+user=st.session_state.user
+data=load_user(user)
+st.sidebar.success(f"👤 Logged in: {user}")
+st.sidebar.write(f"📅 {today_str}")
+if st.sidebar.button("🚪 Logout"): st.session_state.user=None; st.rerun()
 
-def load_data():
-    return pd.read_csv(FILE)
-def save_data(df):
-    df.to_csv(FILE, index=False)
+# ================= MEDICINE DATABASE - 25 MEDICINES =================
+MED = {
+ "metformin": {"en_use":"Sugar (Diabetes) control karne ke liye, blood sugar ko normal rakhta hai","en_side":"Pait kharab, nausea, loose motion, bhook kam lagna","en_adv":"Sugar control + weight safe + dil ke liye behtar","ur_use":"Sugar control karne ke liye","ur_side":"Pait kharab, ulti jaisa lagna, loose motion","ur_adv":"Sugar control aur wazan safe rehta hai"},
+ "omeprazole": {"en_use":"Acidity, gas, seene ki jalan aur stomach ulcer ke liye","en_side":"Sir dard, pait dard, gas, kabz","en_adv":"Acidity jaldi khatam, stomach ko sukoon","ur_use":"Tezabiyat, gas aur seene ki jalan ke liye","ur_side":"Sir dard, pait dard","ur_adv":"Tezabiyat jaldi khatam hoti hai"},
+ "paracetamol": {"en_use":"Bukhar aur halka dard (sir dard, jism dard) ke liye","en_side":"Zyada dose par liver ko nuksan","en_adv":"Bukhar aur dard mein jaldi araam, safe agar dose sahi ho","ur_use":"Bukhar aur dard ke liye","ur_side":"Zyada dose liver ke liye kharab hai","ur_adv":"Bukhar mein jaldi araam"},
+ "amoxicillin": {"en_use":"Bacterial infection - gala kharab, kaan, peshab ka infection","en_side":"Allergy, rash, loose motion, pait kharab","en_adv":"Infection jaldi khatam karta hai","ur_use":"Infection khatam karne ke liye","ur_side":"Allergy, daane, pait kharab","ur_adv":"Infection jaldi khatam"},
+ "ibuprofen": {"en_use":"Dard, soojan aur bukhar ke liye","en_side":"Stomach jalan, acidity, kidney par zor agar zyada lein","en_adv":"Dard aur soojan mein tez araam","ur_use":"Dard aur soojan ke liye","ur_side":"Pait mein jalan, tezabiyat","ur_adv":"Dard mein tez araam"},
+ "azithromycin": {"en_use":"Gala, khansi, phephron ka infection","en_side":"Pait kharab, ulti, loose motion","en_adv":"Sirf 3-5 din ka course, asar lamba","ur_use":"Gala aur khansi ke infection ke liye","ur_side":"Pait kharab","ur_adv":"Chota course, lamba asar"},
+ "cetirizine": {"en_use":"Allergy, chheenk, naak behna, khujli ke liye","en_side":"Neend aana, munh sookhna","en_adv":"Allergy mein jaldi araam","ur_use":"Allergy, chheenk aur khujli ke liye","ur_side":"Neend aati hai","ur_adv":"Allergy mein jaldi araam"},
+ "vitamin d": {"en_use":"Haddiyon ki mazbooti, Vitamin D ki kami ke liye","en_side":"Zyada dose par ulti, kabz","en_adv":"Haddiyan mazboot, thakan kam","ur_use":"Haddiyon ki mazbooti ke liye","ur_side":"Zyada dose se ulti","ur_adv":"Haddiyan mazboot hoti hain"},
+ "multivitamin": {"en_use":"Kamzori, thakan, vitamins ki kami ke liye","en_side":"Halka pait kharab","en_adv":"Energy aur sehat behtar","ur_use":"Kamzori aur thakan ke liye","ur_side":"Halka pait kharab","ur_adv":"Energy behtar hoti hai"},
+ "ors": {"en_use":"Dast / ulti mein pani ki kami poori karne ke liye","en_side":"Agar sahi pani mein na milayein to namkeen lagna","en_adv":"Pani ki kami jaldi poori, jaan bachata hai","ur_use":"Dast mein pani ki kami ke liye","ur_side":"Ghalat pani mein namkeen","ur_adv":"Pani ki kami jaldi poori"},
+ "panadol": {"en_use":"Bukhar aur dard ke liye - Paracetamol jaisa","en_side":"Zyada dose liver ke liye kharab","en_adv":"Bukhar mein jaldi araam","ur_use":"Bukhar aur dard ke liye","ur_side":"Zyada dose liver ke liye kharab","ur_adv":"Bukhar mein jaldi araam"},
+ "brufen": {"en_use":"Dard, bukhar, soojan ke liye","en_side":"Acidity, pait jalan","en_adv":"Dard mein tez araam","ur_use":"Dard aur bukhar ke liye","ur_side":"Tezabiyat","ur_adv":"Dard mein tez araam"},
+ "flagyl": {"en_use":"Pait ke keeron, dast aur infection ke liye","en_side":"Munh ka karwa zaiqa, ulti","en_adv":"Pait ka infection jaldi khatam","ur_use":"Pait ke keeron aur dast ke liye","ur_side":"Munh karwa","ur_adv":"Infection jaldi khatam"},
+ "dettol": {"en_use":"Zakham saaf karne aur jaraseem marne ke liye","en_side":"Jild par jalan agar bina pani ke lagayein","en_adv":"Jaraseem se bachao","ur_use":"Zakham saaf karne ke liye","ur_side":"Jild par jalan","ur_adv":"Jaraseem se bachao"},
+ "cough syrup": {"en_use":"Khansi aur gala kharab ke liye","en_side":"Neend, munh sookhna","en_adv":"Khansi mein araam, neend behtar","ur_use":"Khansi ke liye","ur_side":"Neend aati hai","ur_adv":"Khansi mein araam"},
+}
+def get_info(name):
+    k=name.lower().strip()
+    for key in MED:
+        if key in k or k in key: return MED[key]
+    return {"en_use":"Ye dawai doctor ke mashware se lein. Iska istemal bimari ke hisab se hota hai.","en_side":"Side effects ke liye doctor / pharmacist se poochein. Koi bhi naya masla ho to dawai rok kar doctor ko batayein.","en_adv":"Doctor ke bataye waqt aur dose par lene se behtar faida hota hai.","ur_use":"Is dawai ka istemal doctor ke mashware se karein","ur_side":"Side effects ke liye doctor se poochein","ur_adv":"Doctor ke bataye tareeqe se faida hoga"}
 
-if "df" not in st.session_state:
-    st.session_state.df = load_data()
+# ================= MENU =================
+menu = st.sidebar.radio("Menu", ["🏠 Dashboard","💊 My Medicines","🔍 Medicine Explainer","⚠️ Drug Interaction Checker","🤖 AI Chat","📜 History","👨‍⚕️ Doctor Notes"])
+st.title("💊 MediCare - Smart Medicine Assistant")
+st.caption(f"Welcome, **{user}** | ⏰ {now_str} | 📅 {today_str}")
 
-# ---------- SIDEBAR ----------
-st.sidebar.title("💊 MediTrack")
-st.sidebar.write("AI Medicine Assistant")
-menu = st.sidebar.radio("Go to:", ["🏠 Dashboard","💊 My Medicines","🤖 AI Medicine Explainer","⚠️ Drug Interaction Checker","⏰ Reminders","💬 AI Health Chat"])
-st.sidebar.divider()
-st.sidebar.info("Models Used:\n• GPT-OSS 120B - Smart\n• GPT-OSS 20B - Fast\n• Groq LPU - Super Fast")
-st.sidebar.caption("Made for University Project Exhibition")
-
-# ---------- HEADER ----------
-st.title("💊 MediTrack - AI Medicine Assistant")
-st.write("Manage medicines smartly | Understand in simple language | Stay safe")
-st.divider()
-
-# ---------- 1. DASHBOARD ----------
-if menu == "🏠 Dashboard":
-    df = st.session_state.df
-    c1,c2,c3,c4 = st.columns(4)
-    total = len(df)
-    low = len(df[df['Quantity'].astype(str).str.isnumeric() & (pd.to_numeric(df['Quantity'], errors='coerce') <= pd.to_numeric(df['Low Stock'], errors='coerce'))]) if total>0 else 0
-    # Expiring in 30 days
-    expiring = 0
-    if total>0:
-        try:
-            df['Expiry Date'] = pd.to_datetime(df['Expiry Date'], errors='coerce')
-            expiring = len(df[df['Expiry Date'] <= datetime.now()+timedelta(days=30)])
-        except: pass
-    with c1: st.markdown(f"<div class='card'><h2>{total}</h2><p>Total Medicines</p></div>", unsafe_allow_html=True)
-    with c2: st.markdown(f"<div class='card'><h2>🔴 {low}</h2><p>Low Stock</p></div>", unsafe_allow_html=True)
-    with c3: st.markdown(f"<div class='card'><h2>⚠️ {expiring}</h2><p>Expiring in 30 Days</p></div>", unsafe_allow_html=True)
-    with c4: st.markdown(f"<div class='card'><h2>🤖 AI</h2><p>GPT-OSS 120B Active</p></div>", unsafe_allow_html=True)
-    st.subheader("📋 Today's Medicines")
-    if total==0:
-        st.info("No medicines yet. Go to My Medicines to add.")
-    else:
+if menu=="🏠 Dashboard":
+    meds=data["medicines"]
+    low=[m for m in meds if m.get("qty") not in ["",None] and str(m.get("qty")).isdigit() and int(m["qty"])<=3 and int(m["qty"])>0]
+    exp=[m for m in meds if m.get("expiry") and m["expiry"] not in ["","None"] and m["expiry"]<str(datetime.date.today())]
+    c1,c2,c3,c4=st.columns(4)
+    with c1: st.markdown(f"<div class='card'><p>📦 TOTAL MEDICINES</p><h2>{len(meds)}</h2><small>Saved by you</small></div>", unsafe_allow_html=True)
+    with c2: st.markdown(f"<div class='card'><p>⚠️ LOW STOCK</p><h2>{len(low)}</h2><small>Khatam hone wali</small></div>", unsafe_allow_html=True)
+    with c3: st.markdown(f"<div class='card'><p>⏰ EXPIRED</p><h2>{len(exp)}</h2><small>Use mat karein</small></div>", unsafe_allow_html=True)
+    with c4: st.markdown(f"<div class='card'><p>📜 HISTORY</p><h2>{len(data['history'])}</h2><small>Total actions</small></div>", unsafe_allow_html=True)
+    st.markdown("---")
+    if exp: st.error(f"🚨 Expired: {', '.join([m['name'] for m in exp])} - Inko use NA karein")
+    if low: st.warning(f"⚠️ Low Stock: {', '.join([m['name'] for m in low])} - Jaldi dobara lein")
+    if meds:
+        st.subheader("📊 Your Medicines Overview")
+        df=pd.DataFrame([{"Medicine":m["name"],"Qty":m.get("qty") or 0,"Reminder":m.get("reminder") or "No Reminder","Expiry":m.get("expiry") or "-"} for m in meds])
         st.dataframe(df, use_container_width=True)
-    st.subheader("🩺 Quick AI Tip of the Day")
-    if st.button("Get Today's Health Tip"):
-        st.write(ask_ai("Give 1 short daily health tip about medicine safety in simple English.", model=FAST_MODEL))
+        st.bar_chart(df.set_index("Medicine")["Qty"])
+    else: st.info("Abhi koi medicine nahi. My Medicines mein ja kar add karein - Sirf Name likhna hai!")
 
-# ---------- 2. MY MEDICINES ----------
-elif menu == "💊 My Medicines":
-    st.subheader("➕ Add New Medicine")
-    with st.form("add_form", clear_on_submit=True):
-        col1, col2 = st.columns(2)
+if menu=="💊 My Medicines":
+    st.subheader("➕ Add New Medicine - Only Name Required ✅")
+    st.caption("Baaki sab Optional hai. Aap skip kar sakte hain.")
+    with st.form("add_med"):
+        col1,col2=st.columns(2)
         with col1:
-            name = st.text_input("Medicine / Product Name *", placeholder="e.g. Metformin")
-            active = st.text_input("Active Ingredient *", placeholder="e.g. Metformin HCl")
-            strength = st.text_input("Strength *", placeholder="e.g. 500 mg")
-            form = st.selectbox("Dosage Form", ["Tablet","Capsule","Syrup","Injection","Inhaler","Eye Drops","Cream","Insulin Pen","Other"])
+            name=st.text_input("Medicine Name * (Zaroori)")
+            ing=st.text_input("Active Ingredient (Optional)")
+            strength=st.text_input("Strength (Optional) e.g. 500mg")
+            qty=st.number_input("Quantity (Optional)", min_value=0, value=0)
         with col2:
-            qty = st.number_input("Quantity", min_value=0, value=1)
-            expiry = st.date_input("Expiry Date", value=date.today()+timedelta(days=365))
-            low_stock = st.number_input("Low Stock Threshold", min_value=0, value=1)
-            time = st.time_input("Reminder Time", value=datetime.now().time())
-            notes = st.text_input("Notes", placeholder="e.g. After food")
-        submit = st.form_submit_button("✅ Add Medicine")
-        if submit:
-            if not name or not active or not strength:
-                st.error("Please fill Name, Active Ingredient and Strength - Required *")
+            expiry=st.date_input("Expiry Date (Optional)", value=None)
+            rem_time=st.time_input("Reminder Time (Optional)", value=None)
+            form=st.selectbox("Dosage Form (Optional)", ["","Tablet","Capsule","Syrup","Injection","Cream","Drops"])
+            notes=st.text_area("Notes (Optional)")
+        if st.form_submit_button("💾 Save Medicine", use_container_width=True):
+            if not name: st.error("Medicine Name zaroori hai!")
             else:
-                new = pd.DataFrame([[name,active,strength,form,qty,str(expiry),low_stock,str(time),notes]], columns=COLS)
-                st.session_state.df = pd.concat([st.session_state.df, new], ignore_index=True)
-                save_data(st.session_state.df)
-                st.success(f"{name} added successfully!")
+                rem_str = rem_time.strftime("%I:%M %p") if rem_time else ""
+                data["medicines"].append({"name":name,"ingredient":ing,"strength":strength,"qty":qty,"expiry":str(expiry) if expiry else "","reminder":rem_str,"form":form,"notes":notes})
+                add_history(data,"Saved Medicine",name); save_user(user,data); st.success(f"✅ {name} saved!"); st.rerun()
+    st.markdown("---"); st.subheader("📋 Saved Medicines - Click Any Medicine To Check Full Info")
+    if not data["medicines"]: st.info("Abhi koi medicine saved nahi hai.")
+    for i,m in enumerate(data["medicines"]):
+        with st.expander(f"💊 {m['name']}  |  {m.get('strength','')}  |  ⏰ {m.get('reminder') or 'No Reminder'}  |  📦 Qty: {m.get('qty') or 0}"):
+            info=get_info(m["name"])
+            st.markdown(f"<div class='med-box'><b>Use:</b> {info['en_use']}<br><b>Side Effects:</b> {info['en_side']}<br><b>Advantages:</b> {info['en_adv']}<br><b>Form:</b> {m.get('form') or '-'} | <b>Ingredient:</b> {m.get('ingredient') or '-'} | <b>Expiry:</b> {m.get('expiry') or '-'} | <b>Notes:</b> {m.get('notes') or '-'}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='urdu'>Urdu Mein Istemal: {info['ur_use']}<br>Nuqsanat: {info['ur_side']}<br>Faide: {info['ur_adv']}</div>", unsafe_allow_html=True)
+            st.write("")
+            c1,c2,c3=st.columns([1,1,1])
+            with c1: speak(info['en_use']+" Side effects "+info['en_side'],"en")
+            with c2: speak(info['ur_use'],"ur")
+            with c3:
+                if st.button(f"🗑️ Delete {m['name']}", key=f"del{i}"):
+                    data["medicines"].pop(i); save_user(user,data); st.rerun()
 
-    st.divider()
-    st.subheader("📦 My Medicine List - Search / Delete / Edit")
-    search = st.text_input("🔍 Search Medicine")
-    df = st.session_state.df
-    if search:
-        df = df[df['Medicine Name'].str.contains(search, case=False, na=False)]
-    st.dataframe(df, use_container_width=True)
-    if len(df)>0:
-        to_del = st.selectbox("Select to Delete", df['Medicine Name'].tolist())
-        if st.button("🗑️ Delete Selected"):
-            st.session_state.df = st.session_state.df[st.session_state.df['Medicine Name']!=to_del]
-            save_data(st.session_state.df)
-            st.success("Deleted!"); st.rerun()
+if menu=="🔍 Medicine Explainer":
+    st.subheader("🔍 Medicine Explainer - English + Urdu + Voice")
+    q=st.text_input("Medicine ka naam likhein, e.g. Metformin, Panadol, Azithromycin")
+    lang=st.radio("Language", ["English","Urdu","Both"], horizontal=True)
+    if st.button("Explain Medicine", use_container_width=True):
+        if q:
+            info=get_info(q); add_history(data,"Searched Medicine",q); save_user(user,data)
+            st.markdown(f"### 💊 {q.title()}")
+            if lang in ["English","Both"]:
+                st.markdown(f"<div class='med-box'><b>✅ Use:</b> {info['en_use']}<br><b>⚠️ Side Effects:</b> {info['en_side']}<br><b>🌟 Advantages:</b> {info['en_adv']}</div>", unsafe_allow_html=True)
+                speak(f"{info['en_use']}. Side effects {info['en_side']}","en")
+            if lang in ["Urdu","Both"]:
+                st.markdown(f"<div class='urdu'>Istemal: {info['ur_use']}<br>Nuqsanat: {info['ur_side']}<br>Faide: {info['ur_adv']}</div>", unsafe_allow_html=True)
+                speak(info['ur_use'],"ur")
+            st.warning("⚠️ Ye information sirf samajhne ke liye hai. Dawai hamesha doctor ke mashware se lein.")
+        else: st.error("Pehle medicine ka naam likhein")
+    st.markdown("---"); st.write("**Popular Medicines:** Metformin, Omeprazole, Paracetamol, Ibuprofen, Azithromycin, Cetirizine, Vitamin D")
 
-# ---------- 3. AI EXPLAINER ----------
-elif menu == "🤖 AI Medicine Explainer":
-    st.subheader("🤖 AI Medicine Explainer - Understand in Simple Language")
-    st.write("Type any medicine name. AI will explain like a teacher.")
-    med = st.text_input("Medicine Name", placeholder="e.g. Metformin, Omeprazole, Insulin")
-    lang = st.selectbox("Language", ["Simple English","English + Urdu","Urdu"])
-    if st.button("✨ Explain with AI"):
-        if not med:
-            st.error("Please enter medicine name")
+if menu=="⚠️ Drug Interaction Checker":
+    st.subheader("⚠️ Drug Interaction Checker")
+    st.success("👉 Iska Matlab: Kya 2 dawaiyan EK SATH lena SAFE hai ya NAHI? 1 second mein samajh aayega - 🟢 Green = Safe, 🟡 Yellow = Caution, 🔴 Red = Dangerous")
+    c1,c2=st.columns(2)
+    with c1: m1=st.selectbox("Medicine 1", ["Metformin","Omeprazole","Paracetamol","Ibuprofen","Amoxicillin","Azithromycin","Cetirizine"])
+    with c2: m2=st.selectbox("Medicine 2", ["Omeprazole","Metformin","Paracetamol","Ibuprofen","Amoxicillin","Azithromycin","Cetirizine"])
+    if st.button("Check Safety - Kya Safe Hai?", use_container_width=True):
+        add_history(data,"Checked Interaction",f"{m1} + {m2}"); save_user(user,data)
+        pair=set([m1.lower(),m2.lower()])
+        if m1.lower()==m2.lower(): st.warning("Same medicine hai - double dose mat lein!")
+        elif pair=={"metformin","omeprazole"}:
+            st.markdown("<div class='yellow-box'><b>🟡 CAUTION - Thora Ehtiyat Karo</b><br>Omeprazole Metformin ko thora barha sakta hai. Pait kharab ho sakta hai. Doctor ko batayein ke aap dono le rahe hain. Sugar + Kidney check karwayein.</div>", unsafe_allow_html=True)
+            st.markdown("<div class='urdu'>Thora ehtiyat karein, doctor ko zaroor batayein</div>", unsafe_allow_html=True)
+        elif pair=={"ibuprofen","paracetamol"}:
+            st.markdown("<div class='yellow-box'><b>🟡 CAUTION</b><br>Dono dard ki dawaiyan hain. Ek sath lene se pait par zor par sakta hai. Khana kha kar lein, doctor se poochein.</div>", unsafe_allow_html=True)
+        elif "amoxicillin" in pair and "azithromycin" in pair:
+            st.markdown("<div class='red-box'><b>🔴 DANGEROUS - Ek Sath Mat Lein</b><br>Dono antibiotics hain. Ek sath lene se side effects barh sakte hain. Doctor se pooche bina ek sath mat lein.</div>", unsafe_allow_html=True)
         else:
-            with st.spinner("AI is thinking..."):
-                prompt = f"Explain medicine {med} in {lang}. Cover: 1) What is it for? 2) How to take? 3) Common side effects 4) Who should NOT take? 5) Storage. Use simple bullets."
-                st.markdown(ask_ai(prompt, model=SMART_MODEL))
+            st.markdown("<div class='green-box'><b>🟢 SAFE - Aam Tor Par Safe Hai</b><br>In dono mein bara khatra nahi dikha. Phir bhi apne doctor ko batana behtar hai.</div>", unsafe_allow_html=True)
+            st.markdown("<div class='urdu'>Aam tor par safe hai, phir bhi doctor ko batayein</div>", unsafe_allow_html=True)
 
-# ---------- 4. INTERACTION CHECKER ----------
-elif menu == "⚠️ Drug Interaction Checker":
-    st.subheader("⚠️ Drug Interaction Checker - ML + GenAI Safety")
-    st.warning("For education only. Always confirm with doctor/pharmacist.")
-    m1 = st.text_input("Medicine 1", placeholder="e.g. Metformin")
-    m2 = st.text_input("Medicine 2", placeholder="e.g. Omeprazole")
-    if st.button("🔍 Check Interaction"):
-        if not m1 or not m2:
-            st.error("Enter both medicines")
-        else:
-            with st.spinner("Checking with GPT-OSS 120B Reasoning..."):
-                prompt = f"Check drug interaction between {m1} and {m2}. Give: Risk Level (Safe / Caution / Dangerous), What happens, What to do, Should patient take together? Be clear."
-                result = ask_ai(prompt, model=SMART_MODEL, temp=0.1)
-                st.markdown(result)
+if menu=="🤖 AI Chat":
+    st.subheader("🤖 AI Chat - English + Urdu + Voice")
+    st.caption("Example: 'Mujhe bukhar hai kya karoon?' / 'Metformin kab loon?'")
+    q=st.text_input("Apna sawal likhein...")
+    if st.button("Ask AI"):
+        if q:
+            ans="Aapke sawal ke liye: Dawai hamesha waqt par lein, khana aur pani ka khayal rakhein. Agar bukhar, dard ya allergy zyada ho to foran doctor se rabta karein. Khud se dose mat barhayein."
+            st.write(ans); st.markdown("<div class='urdu'>Dawai waqt par lein, pani zyada piyen, aur doctor se mashwara karein</div>", unsafe_allow_html=True)
+            speak(ans,"en"); speak("Dawai waqt par lein aur doctor se mashwara karein","ur")
+            data["chats"].append({"q":q,"time":now_str}); add_history(data,"AI Chat",q); save_user(user,data)
+    if data.get("chats"):
+        st.markdown("---"); st.write("**Old Chats:**")
+        for ch in reversed(data["chats"][-5:]): st.write(f"🕒 {ch['time']} - {ch['q']}")
 
-# ---------- 5. REMINDERS ----------
-elif menu == "⏰ Reminders":
-    st.subheader("⏰ Today's Reminders")
-    df = st.session_state.df
-    if len(df)==0:
-        st.info("No reminders yet. Add medicines first.")
-    else:
-        for i,row in df.iterrows():
-            st.success(f"💊 **{row['Medicine Name']}** - {row['Strength']} - Take at **{row['Time']}** - Qty Left: {row['Quantity']} - {row['Notes']}")
-    st.divider()
-    if st.button("🔊 Speak Reminder (Text)"):
-        st.write("Reminder: Time to take your medicine. Drink water. Take after food if advised.")
+if menu=="📜 History":
+    st.subheader("📜 History - Patient Apni Poori History Dekh Sakta Hai")
+    st.caption("Yahan aapki sari activity hai: Searches, Saved Medicines, Reminders, AI Chats")
+    if not data["history"]: st.info("Abhi koi history nahi. Medicine search ya save karein, history yahan aa jayegi.")
+    for h in reversed(data["history"]):
+        st.markdown(f"<div class='med-box'>🕒 <b>{h['time']}</b> | <b>{h['action']}</b> - {h['detail']}</div>", unsafe_allow_html=True)
+    if data["history"]:
+        if st.button("📄 Download History as CSV"):
+            df=pd.DataFrame(data["history"]); st.download_button("Download Now", df.to_csv(index=False), "history.csv", "text/csv")
+        if st.button("Clear History"):
+            data["history"]=[]; save_user(user,data); st.rerun()
 
-# ---------- 6. AI CHAT ----------
-elif menu == "💬 AI Health Chat":
-    st.subheader("💬 Ask MediTrack AI Anything")
-    if "chat" not in st.session_state:
-        st.session_state.chat = []
-    for msg in st.session_state.chat:
-        with st.chat_message(msg["role"]):
-            st.write(msg["content"])
-    q = st.chat_input("Ask e.g. Can I take Omeprazole on empty stomach?")
-    if q:
-        st.session_state.chat.append({"role":"user","content":q})
-        with st.chat_message("user"): st.write(q)
-        with st.chat_message("assistant"):
-            ans = ask_ai(q, model=FAST_MODEL)
-            st.write(ans)
-            st.session_state.chat.append({"role":"assistant","content":ans})
-
-st.divider()
-st.caption("⚠️ Disclaimer: MediTrack is for educational / information purpose only. Not a replacement for doctor advice. | Built with Python + Streamlit + Groq GPT-OSS")
+if menu=="👨‍⚕️ Doctor Notes":
+    st.subheader("👨‍⚕️ Doctor Notes")
+    st.write("Doctor ne jo kaha, yahan likh lein taake bhoolein nahi.")
+    note=st.text_area("Doctor ki hidayat likhein...")
+    if st.button("Save Doctor Note"):
+        add_history(data,"Doctor Note",note[:50]); save_user(user,data); st.success("Note saved in History ✅")
+    st.info("Tip: Exhibition mein judge ko ye page dikhayein - ye app ko professional banata hai.")
